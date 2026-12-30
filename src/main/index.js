@@ -30,13 +30,19 @@ import {
   setTranscriptionHandlers,
   stopTranscriber
 } from './transcriber'
+import { COMPLEMENT_RULES, complementAnswer } from './meetingComplement'
 import {
+  addComplementToHistory,
+  answerFromScreen,
+  askMeetingComplement,
   configureAI,
   generateMeetingHelp,
   getConversationHistory,
   getDefaultMeetingProfile
 } from './aiService'
-import { captureScreenAndExtractText } from './screenCapture'
+import { captureScreenAndExtractText, captureScreenForPartner } from './screenCapture'
+import { attachWindowViews, initialHubBounds } from './windowViews'
+import { createPartnerSession, partnerInstructions } from './partnerSession'
 import {
   createMeetingRecorder,
   listSavedMeetings,
@@ -50,7 +56,14 @@ import { copyFileSync, existsSync, mkdirSync } from 'fs'
 import { setTimeout as sleep } from 'timers/promises'
 import { exportFinalTranscript } from './harnessExport'
 import { loadHarnessSearchConfig, searchHarness } from './harnessSearch'
-import { findRelevantContext, getIndexedChunks, indexKnowledgeSources } from './contextService'
+import {
+  buildKnowledgeIndex,
+  findRelevantContext,
+  getIndexedChunks,
+  indexKnowledgeSources,
+  searchKnowledgeIndex
+} from './contextService'
+import { createPartnerKnowledge } from './partnerKnowledge'
 import { isLikelyQuestion } from './questionDetector'
 import { logRuntimeEvent, setLogsDirectory } from './runtimeLogger'
 import { resolveAppPaths } from './appPaths'
@@ -133,6 +146,8 @@ setLogsDirectory(appPaths.logs)
 const MIC_ECHO_HOLD_MS = 2_500
 const RECENT_UTTERANCES = 30
 const CONTEXT_UTTERANCES = 6
+// Nobody waits for Obsidian: the first answer comes from the local index and this only adds to it.
+const OBSIDIAN_TIMEOUT_MS = 5_000
 const CONTEXT_MAX_CHARS = 900
 
 // Rolling context variables
@@ -154,6 +169,9 @@ let activeAnswerController = null
 let lastMeetingQuestion = ''
 let activeSourceFilter = 'all'
 let meetingDiagnostics = []
+// Partner mode, while its window is open.
+let partnerSession = null
+let partnerKnowledge = null
 
 function isMeetingFolder(folder) {
   return typeof folder === 'string' && folder.startsWith(meetingsDirectory)
@@ -245,21 +263,23 @@ async function generateMeetingAnswer(questionText) {
     context: recentConversation
   })
   sendToWindow('on-ai-answer-start', {
-    status: 'Buscando no Harness e na base local…',
+    status: 'Buscando na base local…',
     question: questionText
   })
+  const excerpts = localExcerpts
+  // Obsidian is searched meanwhile; what it finds becomes a complement below the answer.
   const config = harnessSearchConfig
-  const remoteExcerpts =
-    activeSourceFilter === 'all' ||
-    activeSourceFilter === config?.vault ||
-    activeSourceFilter === config?.selected
-      ? await searchHarness(questionText, { config, signal: controller.signal })
-      : []
-  if (controller.signal.aborted || requestId !== answerRequestId) return
-  const excerpts = [
-    ...remoteExcerpts,
-    ...localExcerpts.filter((local) => !remoteExcerpts.some((remote) => remote.path === local.path))
-  ].slice(0, 4)
+  const usesObsidian =
+    (config?.mcp || config?.omni || (config?.restUrl && config?.apiKey)) &&
+    ['all', config.vault, config.selected].includes(activeSourceFilter)
+  const found = usesObsidian
+    ? searchHarness(questionText, {
+        config,
+        signal: controller.signal,
+        timeoutMs: OBSIDIAN_TIMEOUT_MS
+      })
+    : null
+  let diagnostic = null
   logRuntimeEvent('answer_requested', {
     localExcerptCount: excerpts.length,
     sourceFilter: activeSourceFilter
@@ -268,21 +288,22 @@ async function generateMeetingAnswer(questionText) {
   let firstTokenMs = null
   const sources = excerpts.map((excerpt) => excerpt.path)
 
-  generateMeetingHelp(
+  const answering = generateMeetingHelp(
     questionText,
     excerpts,
     (answer, provider) => {
       if (requestId !== answerRequestId || controller.signal.aborted) return
       const totalMs = Date.now() - startedAt
       const latency = { searchMs, firstTokenMs: firstTokenMs ?? totalMs, totalMs }
-      meetingDiagnostics.push({
+      diagnostic = {
         timestamp: new Date().toISOString(),
         question: questionText,
         answer,
         provider,
         sources,
         latency
-      })
+      }
+      meetingDiagnostics.push(diagnostic)
       logRuntimeEvent('answer_completed', {
         provider,
         totalMs,
@@ -321,6 +342,22 @@ async function generateMeetingAnswer(questionText) {
     },
     recentConversation
   )
+  if (!found) return
+
+  const complement = await complementAnswer({
+    question: questionText,
+    recentConversation,
+    answered: answering.then(() => diagnostic?.answer || ''),
+    found,
+    localSources: sources,
+    ask: (request) => askMeetingComplement(request, COMPLEMENT_RULES),
+    emit: (event) => sendToWindow('on-ai-complement', event),
+    signal: controller.signal
+  })
+  logRuntimeEvent('complement_finished', { added: Boolean(complement) })
+  if (!complement) return
+  diagnostic.complement = complement
+  addComplementToHistory(diagnostic.answer, complement.text)
 }
 
 // The window starts hidden from screen sharing and screenshots; the setup screen can turn it off.
@@ -328,21 +365,19 @@ async function generateMeetingAnswer(questionText) {
 const CONTENT_PROTECTION = true
 
 function createWindow() {
+  // The app opens as the floating hub; windowViews.js gives the window its shape in each mode.
   mainWindow = new BrowserWindow({
-    width: 900,
-    // Short enough that the answers panel shows only the current answer (below 540 px);
-    // making the window taller reveals the previous one or two.
-    height: 520,
-    // Below this the forms stop fitting; the layout adapts to anything larger.
-    minWidth: 420,
-    minHeight: 360,
+    ...initialHubBounds(),
+    hasShadow: false,
+    // The first click on a bubble or button counts even when another app has the focus.
+    acceptFirstMouse: true,
     show: false,
     autoHideMenuBar: true,
     transparent: true,
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
-    resizable: true,
+    resizable: false,
     icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -351,6 +386,9 @@ function createWindow() {
   })
 
   mainWindow.setContentProtection(CONTENT_PROTECTION)
+  attachWindowViews(mainWindow, (view) => {
+    if (view !== 'partner') stopPartner()
+  })
 
   if (process.platform === 'darwin') {
     session.defaultSession.setDisplayMediaRequestHandler(
@@ -376,6 +414,11 @@ function createWindow() {
 
   // OCR screen grab hotkey (Ctrl+Shift+S)
   globalShortcut.register('CommandOrControl+Shift+S', async () => {
+    // In partner mode the same shortcut asks for a look at the screen right away.
+    if (partnerSession) {
+      partnerSession.lookNow()
+      return
+    }
     console.log('[OCR] Screen Capture and OCR starting...')
     const startTime = Date.now()
 
@@ -631,6 +674,48 @@ function handleStopSession() {
   return stopPromise
 }
 
+function stopPartner() {
+  partnerSession?.stop()
+  partnerSession = null
+  partnerKnowledge?.dispose()
+  partnerKnowledge = null
+}
+
+// IPC: Partner mode. It lives only while its window is open and saves nothing to disk.
+ipcMain.on('partner-start', (_event, { intervalSeconds, language, context } = {}) => {
+  stopPartner()
+  const knowledge = createPartnerKnowledge({
+    buildIndex: buildKnowledgeIndex,
+    searchIndex: searchKnowledgeIndex,
+    loadObsidian: loadHarnessSearchConfig,
+    searchObsidian: searchHarness,
+    onState: (state) => {
+      if (partnerKnowledge === knowledge)
+        sendToWindow('partner-event', { type: 'context', ...state })
+    }
+  })
+  partnerKnowledge = knowledge
+  knowledge.configure(context)
+  const session = createPartnerSession({
+    intervalSeconds,
+    capture: () => captureScreenForPartner(mainWindow),
+    answer: (request) =>
+      knowledge.answer(request, { ask: answerFromScreen, system: partnerInstructions(language) }),
+    emit: (event) => {
+      if (partnerSession === session) sendToWindow('partner-event', event)
+    }
+  })
+  partnerSession = session
+  session.start()
+})
+ipcMain.on('partner-stop', () => stopPartner())
+ipcMain.on('partner-context', (_event, context) => partnerKnowledge?.configure(context))
+ipcMain.on('partner-look', (_event, question) =>
+  partnerSession?.lookNow(typeof question === 'string' ? question.trim().slice(0, 2_000) : '')
+)
+ipcMain.on('partner-pause', (_event, paused) => partnerSession?.setPaused(paused === true))
+ipcMain.on('partner-interval', (_event, seconds) => partnerSession?.setInterval(seconds))
+
 // IPC: Minimize Window
 ipcMain.on('minimize-window', () => {
   if (mainWindow) mainWindow.minimize()
@@ -804,16 +889,18 @@ ipcMain.on('native-audio-capture-error', (_event, message) => {
 })
 
 // Native folder pickers used by the initial setup form.
-ipcMain.handle('select-folders', async (_event, { multiple = false } = {}) => {
+ipcMain.handle('select-folders', async (_event, { multiple = false, limit = 2, title } = {}) => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: multiple ? 'Selecione até 2 pastas de projeto' : 'Selecione a pasta do Obsidian',
+    title:
+      title ||
+      (multiple ? `Selecione até ${limit} pastas de projeto` : 'Selecione a pasta do Obsidian'),
     properties: ['openDirectory', ...(multiple ? ['multiSelections'] : [])]
   })
 
   return {
     canceled: result.canceled,
-    // The setup supports no project folder or at most two project folders.
-    filePaths: multiple ? result.filePaths.slice(0, 2) : result.filePaths.slice(0, 1)
+    // The meeting setup supports at most two project folders; the partner asks for its own limit.
+    filePaths: multiple ? result.filePaths.slice(0, limit) : result.filePaths.slice(0, 1)
   }
 })
 
@@ -1002,6 +1089,7 @@ app.on('before-quit', (event) => {
 })
 
 app.on('will-quit', () => {
+  stopPartner()
   finalTranscriptionJob?.controller.abort()
   globalShortcut.unregisterAll()
 })

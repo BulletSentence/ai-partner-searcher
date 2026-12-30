@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import Hub from './components/Hub'
+import PartnerWindow from './components/PartnerWindow'
 
 function withoutDeleted(sessions, deleted) {
   return (Array.isArray(sessions) ? sessions : []).filter(
@@ -55,7 +57,28 @@ function renderContentProtectionBadge(isProtected) {
   )
 }
 
+/** What Obsidian added to an answer, always below it and visibly apart. */
+function Complement({ value, showSources }) {
+  if (!value) return null
+  if (!value.text) {
+    return <div className="answer-complement is-pending">Buscando complemento no Obsidian…</div>
+  }
+  return (
+    <div className="answer-complement">
+      <div className="answer-complement-label">Complemento do Obsidian</div>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{value.text}</ReactMarkdown>
+      {showSources && value.sources?.length > 0 && (
+        <div className="previous-answer-sources">
+          {value.sources.map((source) => source.split('/').pop()).join(' · ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function App() {
+  // The hub is the home screen; each mode is a view of the same window.
+  const [view, setView] = useState('hub')
   const [isSetupComplete, setIsSetupComplete] = useState(false)
 
   // Form State
@@ -80,7 +103,14 @@ function App() {
     showManualQuestion: true,
     // Appearance: dark or light palette, and how opaque the window background is (30–100).
     theme: 'dark',
-    backgroundOpacity: 62
+    backgroundOpacity: 62,
+    // Partner mode: seconds between two prints of the screen; 0 is manual.
+    partnerInterval: 15,
+    // Its optional sources, each on or off by itself. An empty vault means the meeting's vault.
+    partnerUseProjects: false,
+    partnerProjectPaths: '',
+    partnerUseObsidian: false,
+    partnerVaultPath: ''
   })
 
   // History Log States
@@ -101,6 +131,8 @@ function App() {
   const [savedMeetingFolder, setSavedMeetingFolder] = useState('')
   const [finalTranscriptStatus, setFinalTranscriptStatus] = useState(null)
   const [aiAnswer, setAiAnswer] = useState('')
+  // Obsidian's addition to the current answer: null, or { text, sources } (empty text: searching).
+  const [complement, setComplement] = useState(null)
   const [aiProvider, setAiProvider] = useState('')
   const [aiSources, setAiSources] = useState([])
   const [aiLatency, setAiLatency] = useState(null)
@@ -378,6 +410,7 @@ function App() {
       if (finished) setPreviousAnswers((current) => [finished, ...current].slice(0, 2))
       completedAnswerRef.current = null
       setCurrentQuestion(data?.question || '')
+      setComplement(null)
       setAiAnswer('')
       setAiProvider('')
       setAiSources([])
@@ -394,6 +427,17 @@ function App() {
         setAiLatency(data.latency || null)
         setAnswerStatus(data.status || 'Respondendo…')
       }
+    })
+
+    window.api.onAiComplement((event) => {
+      if (event?.state === 'searching' || event?.state === 'writing') setComplement({ text: '' })
+      else if (event?.state === 'delta') {
+        setComplement((current) => ({ text: (current?.text || '') + event.delta }))
+      } else if (event?.state === 'done') {
+        const value = { text: event.text, sources: event.sources }
+        setComplement(value)
+        if (completedAnswerRef.current) completedAnswerRef.current.complement = value
+      } else setComplement(null)
     })
 
     window.api.onAiAnswerStatus((status) => {
@@ -492,6 +536,7 @@ function App() {
     completedAnswerRef.current = null
     setPreviousAnswers([])
     setCurrentQuestion('')
+    setComplement(null)
     setTranscription(null)
     setTranscriptionHistory([])
     setAiAnswer('')
@@ -659,6 +704,30 @@ function App() {
     setIsSettingsOpen(true)
   }
 
+  // The window takes its new shape first, so the page never renders squeezed into the old one.
+  const openView = async (next) => {
+    if (next !== 'hub') await window.api.setView(next)
+    setView(next)
+  }
+
+  // Settings live on the meeting screen; opened from the hub or the partner, closing them goes back.
+  const settingsOriginRef = useRef(null)
+  const openSettingsFrom = async (origin) => {
+    settingsOriginRef.current = origin
+    await openView('meeting')
+    openSettings()
+  }
+  const closeSettings = () => {
+    setIsSettingsOpen(false)
+    const origin = settingsOriginRef.current
+    settingsOriginRef.current = null
+    if (origin) openView(origin)
+  }
+  const closeSettingsRef = useRef(closeSettings)
+  useEffect(() => {
+    closeSettingsRef.current = closeSettings
+  })
+
   // The meeting waiting for confirmation in the delete modal.
   const [pendingDelete, setPendingDelete] = useState(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -666,7 +735,7 @@ function App() {
   useEffect(() => {
     if (!isSettingsOpen) return
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setIsSettingsOpen(false)
+      if (event.key === 'Escape') closeSettingsRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -734,6 +803,67 @@ function App() {
     whiteSpace: 'nowrap'
   }
 
+  if (view === 'hub') {
+    return (
+      <Hub
+        items={[
+          {
+            id: 'partner',
+            icon: '👀',
+            label: 'Modo parceiro',
+            description: 'Olha a tela de tempos em tempos, resolve códigos e responde perguntas',
+            onSelect: () => openView('partner')
+          },
+          {
+            id: 'meeting',
+            icon: '🎙️',
+            label: 'Nova reunião',
+            description: 'Transcreve a conversa e sugere respostas; também abre o histórico',
+            onSelect: () => openView('meeting')
+          },
+          {
+            id: 'settings',
+            icon: '⚙️',
+            label: 'Configurações',
+            description: 'Chaves de API, modelo do agente e aparência',
+            minor: true,
+            onSelect: () => openSettingsFrom('hub')
+          },
+          {
+            id: 'quit',
+            icon: '✕',
+            label: 'Sair',
+            description: 'Fechar o DataWatch',
+            minor: true,
+            onSelect: () => window.api.close()
+          }
+        ]}
+      />
+    )
+  }
+
+  if (view === 'partner') {
+    return (
+      <PartnerWindow
+        interval={formData.partnerInterval}
+        language={formData.language}
+        context={{
+          useProjects: formData.partnerUseProjects,
+          projectPaths: formData.partnerProjectPaths,
+          useObsidian: formData.partnerUseObsidian,
+          vaultPath: formData.partnerVaultPath || formData.obsidianVaultPath
+        }}
+        onContextChange={(change) => setFormData((current) => ({ ...current, ...change }))}
+        providerLabel={primaryProvider ? `${primaryProvider.short} · ${primaryProvider.model}` : ''}
+        onIntervalChange={(partnerInterval) =>
+          setFormData((current) => ({ ...current, partnerInterval }))
+        }
+        onSettings={() => openSettingsFrom('partner')}
+        onHome={() => openView('hub')}
+      />
+    )
+  }
+
   if (!isSetupComplete) {
     return (
       <div
@@ -756,56 +886,6 @@ function App() {
         }}
       >
         <style>{`
-          .markdown-content p {
-            margin: 0 0 10px 0;
-          }
-          .markdown-content ul, .markdown-content ol {
-            margin: 0 0 10px 0;
-            padding-left: 20px;
-          }
-          .markdown-content li {
-            margin-bottom: 6px;
-          }
-          .markdown-content code {
-            background: rgba(255, 255, 255, 0.08);
-            color: #22d3ee;
-            padding: 2px 5px;
-            border-radius: 4px;
-            font-family: ui-monospace, SFMono-Regular, monospace;
-            font-size: 0.85em;
-          }
-          .markdown-content pre {
-            background: rgba(0, 0, 0, 0.25);
-            padding: 12px;
-            border-radius: 10px;
-            overflow-x: auto;
-            margin: 12px 0;
-            border: 1px solid rgba(255, 255, 255, 0.04);
-          }
-          .markdown-content pre code {
-            background: transparent;
-            color: #e2e8f0;
-            padding: 0;
-            border-radius: 0;
-            font-size: 0.85em;
-          }
-          .markdown-content table {
-            border-collapse: collapse;
-            width: 100%;
-            margin: 12px 0;
-          }
-          .markdown-content th, .markdown-content td {
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            padding: 8px 12px;
-            text-align: left;
-            font-size: 0.85rem;
-          }
-          .markdown-content th {
-            background: rgba(255, 255, 255, 0.03);
-            color: #22d3ee;
-            font-weight: 600;
-          }
-
           /* Custom scrollbar styles */
           ::-webkit-scrollbar {
             width: 5px;
@@ -853,6 +933,15 @@ function App() {
               WebkitAppRegion: 'no-drag'
             }}
           >
+            <button
+              type="button"
+              onClick={() => openView('hub')}
+              title="Voltar ao botão flutuante com os modos"
+              className="topbar-text-button"
+              disabled={isPreparingSources}
+            >
+              Início
+            </button>
             <button
               type="button"
               onClick={openSettings}
@@ -1028,7 +1117,7 @@ function App() {
         )}
 
         {isSettingsOpen && (
-          <div className="modal-backdrop" onClick={() => setIsSettingsOpen(false)}>
+          <div className="modal-backdrop" onClick={closeSettings}>
             <div
               role="dialog"
               aria-modal="true"
@@ -1038,11 +1127,7 @@ function App() {
             >
               <div className="settings-header">
                 <h3 id="settings-title">Configurações</h3>
-                <button
-                  type="button"
-                  className="modal-button"
-                  onClick={() => setIsSettingsOpen(false)}
-                >
+                <button type="button" className="modal-button" onClick={closeSettings}>
                   Fechar
                 </button>
               </div>
@@ -2066,56 +2151,6 @@ function App() {
           padding: 2px 6px !important;
           user-select: none !important;
         }
-
-        .markdown-content p {
-          margin: 0 0 10px 0;
-        }
-        .markdown-content ul, .markdown-content ol {
-          margin: 0 0 10px 0;
-          padding-left: 20px;
-        }
-        .markdown-content li {
-          margin-bottom: 6px;
-        }
-        .markdown-content code {
-          background: rgba(255, 255, 255, 0.08);
-          color: #22d3ee;
-          padding: 2px 5px;
-          border-radius: 4px;
-          font-family: ui-monospace, SFMono-Regular, monospace;
-          font-size: 0.85em;
-        }
-        .markdown-content pre {
-          background: rgba(0, 0, 0, 0.25);
-          padding: 12px;
-          border-radius: 10px;
-          overflow-x: auto;
-          margin: 12px 0;
-          border: 1px solid rgba(255, 255, 255, 0.04);
-        }
-        .markdown-content pre code {
-          background: transparent;
-          color: #e2e8f0;
-          padding: 0;
-          border-radius: 0;
-          font-size: 0.85em;
-        }
-        .markdown-content table {
-          border-collapse: collapse;
-          width: 100%;
-          margin: 12px 0;
-        }
-        .markdown-content th, .markdown-content td {
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          padding: 8px 12px;
-          text-align: left;
-          font-size: 0.85rem;
-        }
-        .markdown-content th {
-          background: rgba(255, 255, 255, 0.03);
-          color: #22d3ee;
-          font-weight: 600;
-        }
       `}</style>
 
       {/* Draggable Top Bar */}
@@ -2313,6 +2348,8 @@ function App() {
               window.api.setAutoAnswer(enabled)
               if (!enabled) {
                 setIsAnswerStreaming(false)
+                // The main process drops what was in progress; a finished complement stays.
+                setComplement((current) => (current?.sources ? current : null))
                 setAnswerStatus('Respostas automáticas desativadas')
               } else setAnswerStatus('Ouvindo')
             }}
@@ -2724,6 +2761,7 @@ function App() {
                     </div>
                   )}
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{aiAnswer}</ReactMarkdown>
+                  <Complement value={complement} showSources={formData.showLivePreview} />
                   {/* Sources are debugging detail: shown only with the debug option (Prévia) on. */}
                   {formData.showLivePreview && aiSources.length > 0 && (
                     <div
@@ -2775,6 +2813,10 @@ function App() {
                       </div>
                     )}
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{previous.answer}</ReactMarkdown>
+                    <Complement
+                      value={previous.complement}
+                      showSources={formData.showLivePreview}
+                    />
                     {formData.showLivePreview && previous.sources.length > 0 && (
                       <div className="previous-answer-sources">
                         {previous.sources.map((source) => source.split('/').pop()).join(' · ')}

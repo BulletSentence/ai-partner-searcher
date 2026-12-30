@@ -1,6 +1,22 @@
 # DataWatch
 
-Copiloto de reuniões local: transcreve a conversa em tempo real e sugere respostas com base nas suas notas e projetos.
+Copiloto de reuniões local: transcreve a conversa em tempo real e sugere respostas com base nas suas notas e projetos. No modo parceiro, olha a tela e resolve o que está nela.
+
+## Início: o botão flutuante
+
+O app abre como um botão redondo no canto da tela, sempre por cima das outras janelas. Passe o mouse e aparecem os balões: **Modo parceiro**, **Nova reunião**, **Configurações** e **Sair**. Arraste o botão para mudá-lo de lugar. Nos dois modos, **Início** volta para ele. Para acrescentar um modo, inclua um item na lista passada ao `Hub` em `App.jsx` e, se ele tiver janela própria, o tamanho dela em `windowViews.js`.
+
+## Modo parceiro
+
+Uma janelinha que tira prints da tela onde ela está, resolve códigos, explica erros e responde às perguntas que encontrar.
+
+- **Prints**: a cada 5, 10, 15, 30 ou 60 segundos, ou **Manual**, em que só há print quando você pede. A escolha fica salva.
+- **Tirar print** (ou `Ctrl/Cmd+Shift+S`) responde na hora, em qualquer frequência. O campo de baixo faz uma pergunta sobre o que está na tela.
+- No automático, um print só vai para a IA quando a tela muda de forma visível, e **Pausar** interrompe tudo.
+- Os prints ficam só na memória, mas são **enviados inteiros ao provedor de IA escolhido**: feche ou esconda dados sensíveis, ou use o modo Manual. Com o Ollama, nada sai do computador.
+- **Contexto** escolhe onde o parceiro pode buscar: até 5 pastas de projeto (índice local, separado do da reunião), o Obsidian (MCP, Omnisearch ou REST, com a mesma configuração descrita em [Busca no Harness](#busca-no-harness)), os dois ou nenhum. Com alguma fonte ligada, a IA primeiro diz o que procurar e depois responde: são duas consultas por resposta, e os trechos encontrados também vão ao provedor.
+- O modelo escolhido precisa aceitar imagens. No macOS, é preciso liberar a Gravação de Tela para o app.
+- Com a **Privacidade** ligada, o print mostra o que está atrás da janelinha; com ela desligada, essa área vai preta para a IA.
 
 ## Recursos
 
@@ -10,12 +26,12 @@ Copiloto de reuniões local: transcreve a conversa em tempo real e sugere respos
 - Resposta automática apenas para perguntas do cliente; a sua fala é transcrita e gravada, mas não dispara respostas.
 - Captura de áudio do sistema ou microfone em Linux com PulseAudio/PipeWire.
 - Janela transparente, sem moldura e sempre no topo para acompanhar a reunião, com tema escuro ou claro e opacidade do fundo ajustável.
-- Modo privacidade, ligado sempre que o app abre: a janela não aparece em prints nem no compartilhamento de tela.
+- Modo privacidade, ligado sempre que o app abre, desde o botão flutuante: nenhuma tela do app aparece em prints nem no compartilhamento de tela, incluindo listas e dicas. As janelas do sistema para escolher pastas e o ícone no Dock não são cobertos.
 - Campo de contexto da reunião, caminhos de projetos e caminho do vault Obsidian.
 - Índice local rápido para Markdown, texto, JSON, YAML e arquivos de código, com o vault indexado primeiro e uma cota própria para cada pasta.
 - Busca de trechos relevantes: somente os trechos selecionados acompanham a pergunta enviada à IA.
 - Fallback local para o vault configurado quando uma integração MCP não estiver disponível.
-- OCR de tela com `Ctrl+Shift+S` para incluir conteúdo visível no contexto.
+- OCR de tela com `Ctrl+Shift+S` para incluir conteúdo visível no contexto (no modo parceiro, o atalho tira um print).
 - Histórico inclui provedor, fontes consultadas e métricas de latência por resposta.
 - Histórico de reuniões com exportação para o Harness (a reunião enviada fica marcada) e exclusão com confirmação, pela Lixeira.
 - Chaves de API da OpenAI, Claude (Anthropic) e Gemini configuradas na própria tela, guardadas criptografadas; o provedor é reconhecido pela chave e os modelos disponíveis são listados.
@@ -159,15 +175,18 @@ O áudio e o `transcricao.jsonl` são gravados durante a reunião; se o app fech
 
 ## Privacidade
 
-A transcrição, a gravação e a indexação são locais. As reuniões gravadas contêm a voz de outras pessoas: avise os participantes e siga a política da empresa antes de gravar. Ao usar um provedor de IA em nuvem, a pergunta atual e os trechos locais selecionados para respondê-la são enviados ao provedor; com o Ollama local, nada sai do computador. As chaves de API ficam criptografadas (veja [Provedores de IA](#provedores-de-ia)). Não configure fontes com dados sensíveis sem autorização.
+A transcrição, a gravação e a indexação são locais. As reuniões gravadas contêm a voz de outras pessoas: avise os participantes e siga a política da empresa antes de gravar. Ao usar um provedor de IA em nuvem, a pergunta atual e os trechos locais selecionados para respondê-la são enviados ao provedor; com o Ollama local, nada sai do computador. As chaves de API ficam criptografadas (veja [Provedores de IA](#provedores-de-ia)). No modo parceiro, o que vai ao provedor é o print da tela. Não configure fontes com dados sensíveis sem autorização.
 
 ### Busca no Harness
 
-As respostas tentam MCP do Obsidian, MCP do Omnisearch e REST em paralelo,
-aceitando o primeiro resultado útil. O orçamento total dessas tentativas é de
-850 ms; falha, ausência de resultados ou timeout retorna ao índice local.
-Integrações com falha ficam 30 segundos sem novas tentativas. Uma nova pergunta
-cancela a busca anterior. A pasta de Harness selecionada também entra no índice local.
+A resposta sai em duas etapas. Primeiro, só com o índice local, sem esperar mais nada.
+Enquanto isso, o app procura no MCP do Obsidian, no MCP do Omnisearch e na REST em paralelo,
+por até 5 segundos, e aceita o primeiro resultado útil. Se aparecerem notas que a primeira
+resposta não usou, uma segunda consulta à IA escreve um **Complemento do Obsidian** embaixo,
+sem alterar o que já foi respondido; se elas não acrescentarem nada, ele não aparece.
+O complemento também fica salvo na reunião. Integrações com falha ficam 30 segundos sem
+novas tentativas, e uma nova pergunta cancela o complemento da anterior. A pasta de Harness
+selecionada também entra no índice local.
 
 O app reutiliza as configurações `obsidian` e `obsidian-omnisearch` de
 `~/.codex/config.toml` somente quando `obsidian-fs` identifica o mesmo vault

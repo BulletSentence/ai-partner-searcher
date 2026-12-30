@@ -20,6 +20,23 @@ export function speakerLabel(speaker) {
   return SPEAKERS[speaker]?.label || 'Participante'
 }
 
+/** The answered questions as Markdown, for the live and the final transcript. */
+export function answeredQuestionLines(diagnostics = []) {
+  const answered = diagnostics.filter((item) => item.question && item.answer)
+  if (!answered.length) return []
+  const lines = ['## Perguntas respondidas pelo copiloto', '']
+  for (const { question, answer, sources, complement } of answered) {
+    lines.push(`### ${question}`, '', answer, '')
+    if (sources?.length) lines.push(`Fontes: ${[...new Set(sources)].join(', ')}`, '')
+    if (complement?.text) {
+      lines.push(`**Complemento do Obsidian:** ${complement.text}`, '')
+      if (complement.sources?.length)
+        lines.push(`Fontes do complemento: ${complement.sources.join(', ')}`, '')
+    }
+  }
+  return lines
+}
+
 function wavHeader(dataBytes) {
   const header = Buffer.alloc(WAV_HEADER_BYTES)
   header.write('RIFF', 0)
@@ -211,15 +228,7 @@ export function createMeetingRecorder({ baseDir, meeting = {}, startedAt = new D
             )
           : ['_Nenhuma fala foi transcrita._', ''])
       ]
-      const answered = diagnostics.filter((item) => item.question && item.answer)
-      if (answered.length) {
-        lines.push('## Perguntas respondidas pelo copiloto', '')
-        for (const item of answered) {
-          lines.push(`### ${item.question}`, '', item.answer, '')
-          if (item.sources?.length)
-            lines.push(`Fontes: ${[...new Set(item.sources)].join(', ')}`, '')
-        }
-      }
+      lines.push(...answeredQuestionLines(diagnostics))
       fs.writeFileSync(join(dir, 'transcricao.md'), lines.join('\n'))
 
       const session = {

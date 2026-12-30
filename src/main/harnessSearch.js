@@ -73,7 +73,7 @@ function unpack(result) {
   )
 }
 
-async function mcpSearch(config, query, signal, omnisearch = false) {
+async function mcpSearch(config, query, signal, timeoutMs, omnisearch = false) {
   const settings = omnisearch ? config.omni : config.mcp
   if (!settings) throw new Error('Not configured')
   const client = new Client({ name: 'meeting-copilot-search', version: '1.0.0' })
@@ -111,7 +111,7 @@ async function mcpSearch(config, query, signal, omnisearch = false) {
             : { query, contextLength: 650 }
         },
         undefined,
-        { signal, timeout: TIMEOUT_MS }
+        { signal, timeout: timeoutMs }
       )
     )
   } finally {
@@ -157,15 +157,18 @@ function excerptsFrom(data, config, limit) {
 }
 
 /** Race the available integrations under one deadline, then keep the local index as fallback. */
-export async function searchHarness(query, { config, signal, limit = 4 } = {}) {
+export async function searchHarness(
+  query,
+  { config, signal, limit = 4, timeoutMs = TIMEOUT_MS } = {}
+) {
   if (!config || signal?.aborted) return []
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
-  const timer = setTimeout(abort, TIMEOUT_MS)
+  const timer = setTimeout(abort, timeoutMs)
   const providers = [
-    ['mcp', config.mcp, () => mcpSearch(config, query, controller.signal)],
-    ['omnisearch', config.omni, () => mcpSearch(config, query, controller.signal, true)],
+    ['mcp', config.mcp, () => mcpSearch(config, query, controller.signal, timeoutMs)],
+    ['omnisearch', config.omni, () => mcpSearch(config, query, controller.signal, timeoutMs, true)],
     ['rest', config.restUrl && config.apiKey, () => restSearch(config, query, controller.signal)]
   ].filter(([name, enabled]) => enabled && (config.cooldown.get(name) || 0) <= Date.now())
   try {
