@@ -818,10 +818,11 @@ function App() {
     closeSettingsRef.current = closeSettings
   })
 
-  const saveShortcuts = ({ capture, toggle, focus }) =>
+  const saveShortcuts = ({ capture, collect, toggle, focus }) =>
     setFormData((current) => ({
       ...current,
       shortcutCapture: capture,
+      shortcutCollect: collect,
       shortcutToggle: toggle,
       shortcutFocus: focus
     }))

@@ -19,6 +19,7 @@ function setup(refused = []) {
     registry,
     actions: {
       capture: () => fired.push('capture'),
+      collect: () => fired.push('collect'),
       toggle: () => fired.push('toggle'),
       focus: () => fired.push('focus')
     },
@@ -44,10 +45,15 @@ test('only combinations that do not break typing or copying are accepted', () =>
 test('saved choices are applied; missing or damaged ones fall to the default', () => {
   const { shortcuts, keys } = setup()
   shortcuts.load({ capture: 'Command+Alt+P', toggle: 'quebrado' })
-  assert.deepEqual(keys(), ['Command+Alt+P', DEFAULT_SHORTCUTS.toggle, 'Insert'])
+  assert.deepEqual(keys(), [
+    'Command+Alt+P',
+    DEFAULT_SHORTCUTS.toggle,
+    DEFAULT_SHORTCUTS.collect,
+    'Insert'
+  ])
   // Removed by the owner is a choice too.
   const second = setup()
-  second.shortcuts.load({ capture: '', focus: '' })
+  second.shortcuts.load({ capture: '', collect: '', focus: '' })
   assert.deepEqual(second.keys(), [DEFAULT_SHORTCUTS.toggle])
 })
 
@@ -72,7 +78,12 @@ test('nothing fires while new keys are being typed', () => {
   assert.equal(shortcuts.set('capture', 'Command+Alt+P'), '')
   assert.deepEqual(keys(), [])
   shortcuts.suspend(false)
-  assert.deepEqual(keys(), ['Command+Alt+P', DEFAULT_SHORTCUTS.toggle, 'Insert'])
+  assert.deepEqual(keys(), [
+    'Command+Alt+P',
+    DEFAULT_SHORTCUTS.toggle,
+    DEFAULT_SHORTCUTS.collect,
+    'Insert'
+  ])
 })
 
 test('reads the pressed keys and shows them the way each system does', () => {

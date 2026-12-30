@@ -115,13 +115,13 @@ function singleMessage(history) {
   const text = earlier.length
     ? `Perguntas e respostas anteriores (só para contexto):\n${earlier.join('\n\n')}\n\n---\n\nResponda agora:\n${last.content}`
     : last.content
-  const image = last.image && {
+  const images = (last.images || []).map(({ mimeType, data }) => ({
     type: 'image',
-    source: { type: 'base64', media_type: last.image.mimeType, data: last.image.data }
-  }
+    source: { type: 'base64', media_type: mimeType, data }
+  }))
   return {
     type: 'user',
-    message: { role: 'user', content: [...(image ? [image] : []), { type: 'text', text }] }
+    message: { role: 'user', content: [...images, { type: 'text', text }] }
   }
 }
 

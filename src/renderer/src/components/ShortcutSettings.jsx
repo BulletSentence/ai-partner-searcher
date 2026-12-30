@@ -3,6 +3,7 @@ import { acceleratorFromEvent, shortcutLabel } from '../shortcutKeys'
 
 const FIELDS = [
   { id: 'capture', label: 'Tirar print' },
+  { id: 'collect', label: 'Juntar print' },
   { id: 'toggle', label: 'Ocultar ou mostrar a janela' },
   { id: 'focus', label: 'Interagir com a janela ou atravessar' }
 ]

@@ -12,7 +12,11 @@ const target = { provider: 'claudeCode', model: 'haiku' }
 const history = [
   { role: 'user', content: 'primeira' },
   { role: 'model', content: 'resposta um' },
-  { role: 'user', content: 'segunda', image: { mimeType: 'image/jpeg', data: 'QUJD' } }
+  {
+    role: 'user',
+    content: 'segunda',
+    images: ['QUJD', 'REVG'].map((data) => ({ mimeType: 'image/jpeg', data }))
+  }
 ]
 
 /** Puts a stand-in for Claude Code in place; it records how it was called. */
@@ -61,8 +65,8 @@ test('streams the answer, without the API key, tools or anything left behind', a
   assert.equal(call.system, 'regras')
   assert.equal(call.args[call.args.indexOf('--tools') + 1], '')
   assert.ok(!call.args.join(' ').includes('segunda'), 'the question stays out of the process list')
-  const [image, message] = JSON.parse(call.input).message.content
-  assert.equal(image.source.data, 'QUJD')
+  const [image, second, message] = JSON.parse(call.input).message.content
+  assert.deepEqual([image.source.data, second.source.data], ['QUJD', 'REVG'])
   assert.match(message.text, /primeira[\s\S]*resposta um[\s\S]*segunda/)
   assert.equal(existsSync(call.cwd), false)
 })

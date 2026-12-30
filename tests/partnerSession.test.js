@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  MAX_COLLECTED,
   NOTHING_TO_ANSWER,
   createDeltaGate,
   createPartnerSession,
@@ -16,7 +17,10 @@ function setup(t, reply) {
   const context = { signature: screenOf(10), events, requests }
   context.session = createPartnerSession({
     intervalSeconds: 5,
-    capture: async () => ({ image: { data: 'x' }, signature: context.signature }),
+    capture: async () => ({
+      image: { data: String(context.signature[0]) },
+      signature: context.signature
+    }),
     answer: async (request) => {
       requests.push(request)
       return reply(request, requests.length)
@@ -159,4 +163,50 @@ test('a refused key pauses the automatic prints until the user resumes', async (
   context.session.setPaused(false)
   await flush()
   assert.equal(context.requests.length, 2)
+})
+
+test('prints put together are sent in order with the current screen, and only once', async (t) => {
+  let fails = true
+  const context = setup(t, async () => {
+    if (fails) throw new Error('sem rede')
+    return { text: '42', provider: 'P' }
+  })
+  const sent = () => context.requests.at(-1).images.map(({ data }) => data)
+  context.session.setInterval(0)
+  // Quick presses keep their order; nothing is asked yet.
+  context.session.collect()
+  context.signature = screenOf(12)
+  await context.session.collect()
+  assert.equal(context.requests.length, 0)
+  assert.equal(context.ofType('collected').at(-1).count, 2)
+  context.signature = screenOf(90)
+  context.session.lookNow('qual é a resposta?')
+  await flush()
+  assert.deepEqual(sent(), ['12', '12', '90'])
+  assert.match(context.requests[0].message, /3 screenshots[\s\S]*qual é a resposta\?/)
+  // It failed: they are still there. The screen already kept last is not sent twice.
+  fails = false
+  context.signature = screenOf(12)
+  context.session.lookNow()
+  await flush()
+  assert.deepEqual(sent(), ['12', '12'])
+  assert.equal(context.ofType('collected').at(-1).count, 0)
+  context.session.lookNow()
+  await flush()
+  assert.deepEqual(sent(), ['12'])
+})
+
+test('automatic prints wait while others are being put together, which have a limit', async (t) => {
+  const context = setup(t, async () => ({ text: '42', provider: 'P' }))
+  for (let index = 0; index <= MAX_COLLECTED; index += 1) await context.session.collect()
+  assert.equal(context.ofType('collected').at(-1).count, MAX_COLLECTED)
+  assert.equal(context.events.at(-1).state, 'error')
+  context.session.start()
+  await flush()
+  assert.equal(context.requests.length, 0)
+  context.session.clearCollected()
+  assert.equal(context.ofType('collected').at(-1).count, 0)
+  context.session.start()
+  await flush()
+  assert.equal(context.requests.length, 1)
 })
