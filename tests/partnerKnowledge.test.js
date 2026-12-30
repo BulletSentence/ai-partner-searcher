@@ -85,7 +85,7 @@ test('Obsidian not answering is reported and does not block the answer', async (
   const result = await run()
   assert.equal(result.text, '42')
   assert.deepEqual(result.sources, ['/p/cessao.js'])
-  assert.match(result.notice, /Obsidian não respondeu/)
+  assert.match(result.notice, /sem a busca no Obsidian/)
   assert.equal(calls.states.filter(({ source }) => source === 'obsidian').at(-1).state, 'error')
 })
 

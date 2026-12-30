@@ -58,12 +58,16 @@ export async function loadHarnessSearchConfig({ obsidianVaultPath = '', harnessP
     omni,
     restUrl,
     apiKey: process.env.HARNESS_API_KEY || plugin.apiKey,
-    cooldown: new Map()
+    cooldown: new Map(),
+    failures: new Map()
   }
 }
 
 function unpack(result) {
-  if (result.isError) throw new Error('MCP search failed')
+  if (result.isError) {
+    const details = (result.content || []).map((item) => item.text || '').join(' ')
+    throw new Error(`MCP search failed: ${details.slice(0, 300)}`)
+  }
   if (result.structuredContent) return result.structuredContent
   return JSON.parse(
     result.content
@@ -130,7 +134,9 @@ async function restSearch(config, query, signal) {
     headers: { Authorization: `Bearer ${config.apiKey}` },
     signal
   })
-  if (!response.ok) throw new Error('REST search failed')
+  if (!response.ok) {
+    throw Object.assign(new Error('REST search failed'), { status: response.status })
+  }
   return response.json()
 }
 
@@ -156,6 +162,54 @@ function excerptsFrom(data, config, limit) {
     .slice(0, limit)
 }
 
+/** Why an integration failed: refused key, Obsidian closed, too slow, or something else. */
+function failureKind(error) {
+  const text = `${error?.message} ${error?.cause?.code}`
+  if ([401, 403].includes(error?.status ?? error?.code)) return 'auth'
+  if (/unauthori[sz]ed|authorization required|\b40[13]\b/i.test(text)) return 'auth'
+  if (/fetch failed|ECONNREFUSED|ECONNRESET/i.test(text)) return 'offline'
+  return 'error'
+}
+
+const isConfigured = {
+  mcp: (config) => Boolean(config.mcp),
+  omnisearch: (config) => Boolean(config.omni),
+  rest: (config) => Boolean(config.restUrl && config.apiKey)
+}
+
+const PROBLEM_TEXT = {
+  // A refused key means Obsidian is open, so it says more than the others being silent.
+  auth: 'O Obsidian recusou a chave de acesso. Atualize-a com a do plugin Local REST API.',
+  offline: 'O Obsidian está fechado ou com o plugin Local REST API desligado.',
+  timeout: 'O Obsidian demorou demais para responder.',
+  error: 'O Obsidian não respondeu à busca.'
+}
+
+/** Null while some integration works; otherwise what the owner should know. */
+export function harnessProblem(config) {
+  const names = Object.keys(isConfigured).filter((name) => config && isConfigured[name](config))
+  if (!names.length) {
+    return {
+      kind: 'missing',
+      text: 'Sem conexão com o Obsidian para esta pasta: não achei o MCP em ~/.codex/config.toml nem o plugin Local REST API.'
+    }
+  }
+  if (names.some((name) => !config.cooldown.has(name))) return null
+  const kinds = names.map((name) => config.failures?.get(name))
+  const kind = Object.keys(PROBLEM_TEXT).find((item) => kinds.includes(item)) || 'error'
+  return { kind, text: PROBLEM_TEXT[kind] }
+}
+
+/** Searches once to find out whether Obsidian answers; the next search starts afresh. */
+export async function checkHarness(config, { signal, timeoutMs = 5_000 } = {}) {
+  if (config && !harnessProblem(config)?.kind) {
+    await searchHarness('projeto', { config, signal, limit: 1, timeoutMs })
+  }
+  const problem = harnessProblem(config)
+  config?.cooldown.clear()
+  return problem
+}
+
 /** Race the available integrations under one deadline, then keep the local index as fallback. */
 export async function searchHarness(
   query,
@@ -167,10 +221,16 @@ export async function searchHarness(
   signal?.addEventListener('abort', abort, { once: true })
   const timer = setTimeout(abort, timeoutMs)
   const providers = [
-    ['mcp', config.mcp, () => mcpSearch(config, query, controller.signal, timeoutMs)],
-    ['omnisearch', config.omni, () => mcpSearch(config, query, controller.signal, timeoutMs, true)],
-    ['rest', config.restUrl && config.apiKey, () => restSearch(config, query, controller.signal)]
-  ].filter(([name, enabled]) => enabled && (config.cooldown.get(name) || 0) <= Date.now())
+    ['mcp', () => mcpSearch(config, query, controller.signal, timeoutMs)],
+    ['omnisearch', () => mcpSearch(config, query, controller.signal, timeoutMs, true)],
+    ['rest', () => restSearch(config, query, controller.signal)]
+  ].filter(([name]) => isConfigured[name](config) && (config.cooldown.get(name) || 0) <= Date.now())
+  const markFailed = (name, kind) => {
+    config.cooldown.set(name, Date.now() + COOLDOWN_MS)
+    config.failures?.set(name, kind)
+  }
+  // Being tried again: whatever failed before no longer counts.
+  for (const [name] of providers) config.cooldown.delete(name)
   try {
     if (!providers.length) return []
     const deadline = new Promise((_, reject) =>
@@ -181,14 +241,14 @@ export async function searchHarness(
     return await Promise.race([
       deadline,
       Promise.any(
-        providers.map(async ([name, , run]) => {
+        providers.map(async ([name, run]) => {
           try {
             const results = excerptsFrom(await run(), config, limit)
             if (!results.length) throw new Error('No matches')
             return results
           } catch (error) {
             if (!controller.signal.aborted && error.message !== 'No matches')
-              config.cooldown.set(name, Date.now() + COOLDOWN_MS)
+              markFailed(name, failureKind(error))
             throw error
           }
         })
@@ -197,7 +257,9 @@ export async function searchHarness(
   } catch {
     // Slow providers are skipped briefly too, so every question does not pay for an outage.
     if (controller.signal.aborted && !signal?.aborted) {
-      for (const [name] of providers) config.cooldown.set(name, Date.now() + COOLDOWN_MS)
+      for (const [name] of providers) {
+        if (!config.cooldown.has(name)) markFailed(name, 'timeout')
+      }
     }
     return []
   } finally {

@@ -5,6 +5,35 @@ import Anthropic from '@anthropic-ai/sdk'
 import { describeProviderError, logRuntimeEvent } from './runtimeLogger'
 import { PROVIDERS } from './aiProviders.js'
 import { getAgentPlan } from './providerSettings'
+import { NO_PROVIDER, classifyProviderError, createServiceHealth } from './serviceHealth.js'
+
+let publishHealth = () => {}
+export const serviceHealth = createServiceHealth({ onChange: (state) => publishHealth(state) })
+/** Where changes in the services' state are sent. */
+export function onServiceHealthChange(callback) {
+  publishHealth = callback
+}
+
+/** Logs a failed call, remembers it when it is lasting, and returns it in plain words. */
+function noteFailure(target, error, event) {
+  const problem = classifyProviderError(error, target)
+  const label = providerLabel(target)
+  logRuntimeEvent(event, { provider: label, kind: problem.kind, ...describeProviderError(error) })
+  console.warn(`[AI Service] ${label} failed (${problem.kind}): ${error.message}`)
+  serviceHealth.reportProvider(target.provider, problem)
+  return problem
+}
+
+/** One message for the owner out of everything that was tried. */
+function combinedFailure(problems, { hasImage = false } = {}) {
+  const texts = [...new Set(problems.map(({ text }) => text))]
+  if (hasImage && problems.some(({ kind }) => kind === 'request')) {
+    texts.push('O modelo escolhido precisa aceitar imagens.')
+  }
+  return Object.assign(new Error(texts.join(' ')), {
+    lasting: problems.every(({ lasting }) => lasting)
+  })
+}
 
 let dynamicSystemInstruction = ''
 let conversationHistory = []
@@ -207,7 +236,11 @@ async function callOllama({ model, url }, system, history, onDelta, signal) {
     }),
     signal
   })
-  if (!response.ok) throw new Error(`Ollama HTTP error! status: ${response.status}`)
+  if (!response.ok) {
+    throw Object.assign(new Error(`Ollama HTTP error! status: ${response.status}`), {
+      status: response.status
+    })
+  }
   const text = (await response.json())?.message?.content || ''
   if (text) onDelta(text)
   return text
@@ -237,7 +270,8 @@ export async function generateMeetingHelp(
   onAnswerDelta,
   signal,
   onProviderStatus,
-  recentTranscript = ''
+  recentTranscript = '',
+  onFailure
 ) {
   const sourceContext = localExcerpts.length
     ? `\n\nTrechos locais relevantes:\n${localExcerpts
@@ -257,14 +291,16 @@ export async function generateMeetingHelp(
     conversationHistory = conversationHistory.slice(-20)
   }
 
-  const plan = await getAgentPlan()
+  const forgetQuestion = () => {
+    if (conversationHistory.at(-1)?.content === message) conversationHistory.pop()
+  }
+  const plan = serviceHealth.order(await getAgentPlan())
   if (!plan.length) {
-    conversationHistory.pop()
-    onProviderStatus?.(
-      'Nenhum provedor de IA configurado. Abra Configurações e adicione uma chave ou ative o Ollama.'
-    )
+    forgetQuestion()
+    onFailure?.(NO_PROVIDER.text)
     return
   }
+  const problems = []
 
   const system = dynamicSystemInstruction || 'Act as a meeting copilot.'
   // The model chosen in the setup screen goes first; the other configured providers are the fallback.
@@ -289,21 +325,22 @@ export async function generateMeetingHelp(
         )
       ).trim()
       if (!text) throw new Error(`${label} returned an empty response.`)
+      serviceHealth.reportProvider(target.provider, null)
       conversationHistory.push({ role: 'model', content: text })
       onAnswerReady(text, label)
       return
     } catch (error) {
       if (signal?.aborted) return
-      const details = describeProviderError(error)
-      logRuntimeEvent('provider_failure', { provider: label, ...details })
-      console.warn(`[AI Service] ${label} failed: ${error.message}`)
-      onProviderStatus?.(
-        next
-          ? `${PROVIDERS[target.provider].short} falhou (${details.status || details.name}); tentando ${providerLabel(next)}…`
-          : 'Nenhum provedor respondeu. Verifique as chaves em Configurações e a conexão.'
-      )
+      problems.push(noteFailure(target, error, 'provider_failure'))
+      if (next) {
+        onProviderStatus?.(
+          `${PROVIDERS[target.provider].short} falhou; tentando ${providerLabel(next)}…`
+        )
+      }
     }
   }
+  forgetQuestion()
+  onFailure?.(combinedFailure(problems).message)
 }
 
 /**
@@ -314,13 +351,9 @@ async function askProviders(
   { system, message, image, signal, onStatus, onAttempt, onDelta },
   { options, timeoutFor, purpose }
 ) {
-  const plan = await getAgentPlan()
-  if (!plan.length) {
-    throw new Error(
-      'Nenhum provedor de IA configurado. Abra Configurações e adicione uma chave ou ative o Ollama.'
-    )
-  }
-  const failures = []
+  const plan = serviceHealth.order(await getAgentPlan())
+  if (!plan.length) throw combinedFailure([NO_PROVIDER])
+  const problems = []
   for (const target of plan) {
     signal.throwIfAborted()
     const label = providerLabel(target)
@@ -338,18 +371,14 @@ async function askProviders(
         )
       ).trim()
       if (!text) throw new Error(`${label} returned an empty response.`)
+      serviceHealth.reportProvider(target.provider, null)
       return { text, provider: label }
     } catch (error) {
       signal.throwIfAborted()
-      const details = describeProviderError(error)
-      failures.push(`${PROVIDERS[target.provider].short} (${details.status || details.name})`)
-      logRuntimeEvent(`${purpose}_provider_failure`, { provider: label, ...details })
-      console.warn(`[AI Service] ${purpose}: ${label} failed: ${error.message}`)
+      problems.push(noteFailure(target, error, `${purpose}_provider_failure`))
     }
   }
-  throw new Error(
-    `Nenhum provedor respondeu: ${failures.join(', ')}.${image ? ' O modelo escolhido precisa aceitar imagens.' : ''}`
-  )
+  throw combinedFailure(problems, { hasImage: Boolean(image) })
 }
 
 /** Answers what is in a screenshot (partner mode). */

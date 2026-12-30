@@ -147,3 +147,16 @@ test('manual mode looks only when asked', async (t) => {
   await settle()
   assert.equal(context.requests.length, 2)
 })
+
+test('a refused key pauses the automatic prints until the user resumes', async (t) => {
+  const context = setup(t, async () => {
+    throw Object.assign(new Error('chave recusada'), { lasting: true })
+  })
+  context.session.start()
+  await flush()
+  assert.equal(context.ofType('paused').length, 1)
+  assert.match(context.events.at(-1).text, /Pausado\. chave recusada/)
+  context.session.setPaused(false)
+  await flush()
+  assert.equal(context.requests.length, 2)
+})

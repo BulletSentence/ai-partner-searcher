@@ -41,21 +41,33 @@ const OPENAI_NOT_CHAT =
   /(audio|realtime|tts|transcribe|image|search|embedding|instruct|codex|moderation|dall-e|whisper|computer-use)/
 const GEMINI_NOT_CHAT = /(embedding|tts|image|aqa|live|native-audio|imagen|veo)/
 
-async function getJson(fetchImpl, url, headers, providerLabel) {
+async function getJson(fetchImpl, url, headers, providerLabel, timeoutMs) {
+  // `status` lets the caller tell a refused key from a provider that is down.
+  const failure = (message, details) => Object.assign(new Error(message), details)
   let response
   try {
-    response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(LIST_TIMEOUT_MS) })
+    response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs) })
   } catch (error) {
-    throw new Error(
-      `Não foi possível falar com ${providerLabel} (${error.name === 'TimeoutError' ? 'tempo esgotado' : error.message}).`
+    const isTimeout = error.name === 'TimeoutError'
+    throw failure(
+      `Não foi possível falar com ${providerLabel} (${isTimeout ? 'tempo esgotado' : error.message}).`,
+      { name: isTimeout ? 'TimeoutError' : 'NetworkError' }
     )
   }
-  if (response.status === 401 || response.status === 403) {
-    throw new Error(
-      `${providerLabel} recusou a chave (${response.status}). Confira se ela está ativa.`
+  // Gemini answers 400 to a key it does not know.
+  const isRefused =
+    [401, 403].includes(response.status) || (providerLabel === 'Gemini' && response.status === 400)
+  if (isRefused) {
+    throw failure(
+      `${providerLabel} recusou a chave (${response.status}). Confira se ela está ativa.`,
+      { status: 401 }
     )
   }
-  if (!response.ok) throw new Error(`${providerLabel} respondeu com erro ${response.status}.`)
+  if (!response.ok) {
+    throw failure(`${providerLabel} respondeu com erro ${response.status}.`, {
+      status: response.status
+    })
+  }
   return response.json()
 }
 
@@ -65,7 +77,7 @@ async function getJson(fetchImpl, url, headers, providerLabel) {
  */
 export async function listModels(
   provider,
-  { apiKey = '', url = DEFAULT_OLLAMA_URL } = {},
+  { apiKey = '', url = DEFAULT_OLLAMA_URL, timeoutMs = LIST_TIMEOUT_MS } = {},
   fetchImpl = fetch
 ) {
   const label = PROVIDERS[provider]?.short || provider
@@ -74,7 +86,8 @@ export async function listModels(
       fetchImpl,
       'https://api.openai.com/v1/models',
       { Authorization: `Bearer ${apiKey}` },
-      label
+      label,
+      timeoutMs
     )
     return (body.data || [])
       .filter(({ id }) => OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id))
@@ -86,7 +99,8 @@ export async function listModels(
       fetchImpl,
       'https://api.anthropic.com/v1/models?limit=1000',
       { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      label
+      label,
+      timeoutMs
     )
     return (body.data || []).map(({ id }) => id)
   }
@@ -95,7 +109,8 @@ export async function listModels(
       fetchImpl,
       'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',
       { 'x-goog-api-key': apiKey },
-      label
+      label,
+      timeoutMs
     )
     return (body.models || [])
       .filter(
@@ -108,7 +123,7 @@ export async function listModels(
   }
   if (provider === 'ollama') {
     const base = String(url || DEFAULT_OLLAMA_URL).replace(/\/+$/, '')
-    const body = await getJson(fetchImpl, `${base}/api/tags`, {}, label)
+    const body = await getJson(fetchImpl, `${base}/api/tags`, {}, label, timeoutMs)
     return (body.models || []).map((model) => model.name)
   }
   throw new Error('Provedor desconhecido.')

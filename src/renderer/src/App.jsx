@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import HealthNotice from './components/HealthNotice'
 import Hub from './components/Hub'
 import PartnerWindow from './components/PartnerWindow'
 
@@ -133,6 +134,10 @@ function App() {
   const [aiAnswer, setAiAnswer] = useState('')
   // Obsidian's addition to the current answer: null, or { text, sources } (empty text: searching).
   const [complement, setComplement] = useState(null)
+  // Why the current question got no answer, in plain words.
+  const [answerError, setAnswerError] = useState('')
+  // The provider writing now: another one taking over starts the answer from the beginning.
+  const streamingProviderRef = useRef('')
   const [aiProvider, setAiProvider] = useState('')
   const [aiSources, setAiSources] = useState([])
   const [aiLatency, setAiLatency] = useState(null)
@@ -411,6 +416,8 @@ function App() {
       completedAnswerRef.current = null
       setCurrentQuestion(data?.question || '')
       setComplement(null)
+      setAnswerError('')
+      streamingProviderRef.current = ''
       setAiAnswer('')
       setAiProvider('')
       setAiSources([])
@@ -421,12 +428,21 @@ function App() {
 
     window.api.onAiAnswerDelta((data) => {
       if (data && typeof data === 'object') {
-        setAiAnswer((current) => current + (data.delta || ''))
+        const isSameProvider = streamingProviderRef.current === data.provider
+        streamingProviderRef.current = data.provider
+        setAiAnswer((current) => (isSameProvider ? current : '') + (data.delta || ''))
         setAiProvider(data.provider || '')
         setAiSources(Array.isArray(data.sources) ? data.sources : [])
         setAiLatency(data.latency || null)
         setAnswerStatus(data.status || 'Respondendo…')
       }
+    })
+
+    window.api.onAiAnswerError((message) => {
+      setAiAnswer('')
+      setIsAnswerStreaming(false)
+      setAnswerError(message)
+      setAnswerStatus('Sem resposta')
     })
 
     window.api.onAiComplement((event) => {
@@ -474,8 +490,44 @@ function App() {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [transcriptionHistory, transcription])
 
-  const handleStart = async () => {
+  // The AI keys and Obsidian, tested before they are needed and updated when a call fails.
+  const [health, setHealth] = useState(null)
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false)
+  // Asks for confirmation when a meeting would start with no AI able to answer.
+  const [isStartWarningOpen, setIsStartWarningOpen] = useState(false)
+  const { obsidianVaultPath, harnessPath } = formData
+
+  const checkServices = useCallback(async () => {
+    setIsCheckingHealth(true)
+    try {
+      const state = await window.api.checkServices({
+        obsidianVaultPath,
+        harnessPath,
+        // The partner has its own Obsidian choice and reports on it by itself.
+        usesObsidian: view === 'meeting' && Boolean(obsidianVaultPath || harnessPath)
+      })
+      setHealth(state)
+      return state
+    } catch (error) {
+      console.error('Error checking the services:', error)
+      return null
+    } finally {
+      setIsCheckingHealth(false)
+    }
+  }, [view, obsidianVaultPath, harnessPath])
+
+  useEffect(() => window.api.onServiceHealth(setHealth), [])
+
+  const handleStart = async ({ withoutAI = false } = {}) => {
     if (!formData.transcriberModel || !transcriberStatus.ready) return
+    setIsStartWarningOpen(false)
+    if (!withoutAI) {
+      const state = await checkServices()
+      if (state && !state.canAnswer) {
+        setIsStartWarningOpen(true)
+        return
+      }
+    }
     setIsPreparingSources(true)
     setPrepProgress({ phase: 'starting' })
     setSavedMeetingFolder('')
@@ -537,6 +589,7 @@ function App() {
     setPreviousAnswers([])
     setCurrentQuestion('')
     setComplement(null)
+    setAnswerError('')
     setTranscription(null)
     setTranscriptionHistory([])
     setAiAnswer('')
@@ -658,6 +711,14 @@ function App() {
       .then((state) => state && setAiState(state))
       .catch((err) => console.error('Error loading AI providers:', err))
   }, [])
+
+  // Checked again whenever a mode opens or a key, the model or a folder changes.
+  const providersKey = configuredProviders.map(({ id, hint, model }) => [id, hint, model]).join()
+  useEffect(() => {
+    if (view === 'hub' || isSetupComplete || !hasLoadedSettings) return
+    const timeoutId = setTimeout(checkServices, 300)
+    return () => clearTimeout(timeoutId)
+  }, [view, isSetupComplete, hasLoadedSettings, providersKey, checkServices])
 
   // Runs one settings action; the main process always answers with the fresh public state.
   const runProviderAction = async (busyKey, action, successText) => {
@@ -858,6 +919,9 @@ function App() {
         onIntervalChange={(partnerInterval) =>
           setFormData((current) => ({ ...current, partnerInterval }))
         }
+        health={health}
+        isCheckingHealth={isCheckingHealth}
+        onCheckHealth={checkServices}
         onSettings={() => openSettingsFrom('partner')}
         onHome={() => openView('hub')}
       />
@@ -1624,7 +1688,59 @@ function App() {
           </div>
         )}
 
+        {isStartWarningOpen && health && (
+          <div className="modal-backdrop" onClick={() => setIsStartWarningOpen(false)}>
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="start-modal-title"
+              aria-describedby="start-modal-text"
+              className="modal-card"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h3 id="start-modal-title">Iniciar sem respostas da IA?</h3>
+              <p id="start-modal-text">
+                {health.problems.join(' ')} A reunião pode ser gravada e transcrita mesmo assim, mas
+                nenhuma pergunta será respondida.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="modal-button"
+                  onClick={() => setIsStartWarningOpen(false)}
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  className="modal-button"
+                  onClick={() => handleStart({ withoutAI: true })}
+                >
+                  Só gravar e transcrever
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  className="modal-button modal-button-primary"
+                  onClick={() => {
+                    setIsStartWarningOpen(false)
+                    openSettings()
+                  }}
+                >
+                  Configurações
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="setup-body">
+          <HealthNotice
+            health={health}
+            isChecking={isCheckingHealth}
+            onRetry={checkServices}
+            onSettings={openSettings}
+          />
           {/* Config Form Fields */}
           <div>
             <h2
@@ -2090,9 +2206,12 @@ function App() {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
             <button
-              onClick={handleStart}
+              onClick={() => handleStart()}
               disabled={
-                isPreparingSources || !transcriberStatus.ready || !formData.transcriberModel
+                isPreparingSources ||
+                isCheckingHealth ||
+                !transcriberStatus.ready ||
+                !formData.transcriberModel
               }
               style={{
                 background: 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)',
@@ -2117,7 +2236,9 @@ function App() {
                   ? 'Adaptador Whisper ausente'
                   : transcriptionModels.length === 0
                     ? 'Modelo Whisper ausente'
-                    : 'Iniciar reunião'}
+                    : isCheckingHealth
+                      ? 'Verificando IA e Obsidian…'
+                      : 'Iniciar reunião'}
             </button>
           </div>
         </div>
@@ -2391,6 +2512,8 @@ function App() {
           <span className="opt-label">Pergunta</span>
         </label>
       </div>
+
+      <HealthNotice health={health} />
 
       {/* Main HUD Dashboard */}
       <div
@@ -2753,7 +2876,12 @@ function App() {
                   </button>
                 </div>
               )}
-              {aiAnswer ? (
+              {answerError ? (
+                <div className="answer-error" role="alert">
+                  {currentQuestion && <div className="answer-question">{currentQuestion}</div>}
+                  {answerError}
+                </div>
+              ) : aiAnswer ? (
                 <>
                   {currentQuestion && (
                     <div className="answer-question" title={currentQuestion}>

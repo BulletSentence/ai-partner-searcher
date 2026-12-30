@@ -159,7 +159,12 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
       // The same screen is tried again on the next round.
       lastSignature = null
       emit({ type: 'nothing' })
-      status('error', error.message)
+      // A refused key stays refused: stop sending prints until the user resumes.
+      if (error.lasting && interval !== MANUAL_INTERVAL) {
+        isPaused = true
+        emit({ type: 'paused' })
+        status('error', `Pausado. ${error.message}`)
+      } else status('error', error.message)
     } finally {
       if (controller === run) {
         controller = null

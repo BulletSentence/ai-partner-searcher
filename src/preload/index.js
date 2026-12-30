@@ -21,6 +21,14 @@ const api = {
     ipcRenderer.on('on-ai-answer-start', (_event, value) => callback(value)),
   onAiAnswerDelta: (callback) =>
     ipcRenderer.on('on-ai-answer-delta', (_event, value) => callback(value)),
+  onAiAnswerError: (callback) =>
+    ipcRenderer.on('on-ai-answer-error', (_event, message) => callback(message)),
+  checkServices: (options) => ipcRenderer.invoke('check-services', options),
+  onServiceHealth: (callback) => {
+    const listener = (_event, state) => callback(state)
+    ipcRenderer.on('service-health', listener)
+    return () => ipcRenderer.removeListener('service-health', listener)
+  },
   onAiComplement: (callback) =>
     ipcRenderer.on('on-ai-complement', (_event, value) => callback(value)),
   onAiAnswerStatus: (callback) =>

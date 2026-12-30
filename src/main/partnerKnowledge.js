@@ -1,3 +1,4 @@
+import { checkHarness, harnessProblem } from './harnessSearch.js'
 import { NOTHING_TO_ANSWER, isNothing } from './partnerSession.js'
 
 // The partner's optional sources: project folders (its own local index) and the Obsidian vault
@@ -46,21 +47,12 @@ export function createPartnerKnowledge({
   searchIndex,
   loadObsidian,
   searchObsidian,
+  checkObsidian = checkHarness,
   onState
 }) {
   let current = { projectPaths: '', vaultPath: '' }
   let projects = { controller: null, ready: Promise.resolve(null) }
   let obsidian = Promise.resolve(null)
-
-  const isAnswering = (config) =>
-    ['mcp', 'omnisearch', 'rest'].some(
-      (name) =>
-        (name === 'mcp'
-          ? config.mcp
-          : name === 'omnisearch'
-            ? config.omni
-            : config.restUrl && config.apiKey) && !config.cooldown.has(name)
-    )
 
   async function prepareProjects(projectPaths, controller) {
     const report = (state, text) =>
@@ -81,29 +73,28 @@ export function createPartnerKnowledge({
     }
   }
 
+  function reportObsidian(problem) {
+    onState({
+      source: 'obsidian',
+      state: problem ? 'error' : 'ready',
+      text: problem?.text || 'Obsidian respondendo.'
+    })
+  }
+
   async function prepareObsidian(vaultPath) {
-    const report = (state, text) =>
-      current.vaultPath === vaultPath && onState({ source: 'obsidian', state, text })
-    report('loading', 'Conectando ao Obsidian…')
+    onState({ source: 'obsidian', state: 'loading', text: 'Conectando ao Obsidian…' })
+    let config = null
+    let problem
     try {
-      const config = await loadObsidian({ obsidianVaultPath: vaultPath })
-      if (!config || !isAnswering(config)) {
-        report(
-          'error',
-          'Sem conexão para esta pasta: não achei o MCP em ~/.codex/config.toml nem o plugin Local REST API.'
-        )
-        return null
-      }
+      config = await loadObsidian({ obsidianVaultPath: vaultPath })
       // A first search shows now, and not on the first print, whether Obsidian answers.
-      await searchObsidian('projeto', { config, limit: 1, timeoutMs: OBSIDIAN_TIMEOUT_MS })
-      if (isAnswering(config)) report('ready', 'Obsidian respondendo.')
-      else report('error', 'O Obsidian não respondeu. Confira se ele está aberto.')
-      config.cooldown.clear()
-      return config
+      problem = await checkObsidian(config, { timeoutMs: OBSIDIAN_TIMEOUT_MS })
     } catch (error) {
-      report('error', `Não foi possível conectar ao Obsidian: ${error.message}`)
-      return null
+      problem = { kind: 'error', text: `Não foi possível conectar ao Obsidian: ${error.message}` }
     }
+    if (current.vaultPath === vaultPath) reportObsidian(problem)
+    // Closed now does not mean closed later: the connection is kept and tried on every search.
+    return problem?.kind === 'missing' ? null : config
   }
 
   /** Applies a new choice; only the source that changed is prepared again. */
@@ -134,17 +125,16 @@ export function createPartnerKnowledge({
   async function searchVault(query, signal) {
     if (!current.vaultPath) return { excerpts: [] }
     const config = await obsidian
-    if (!config) return { excerpts: [], notice: 'Obsidian sem conexão' }
+    if (!config) return { excerpts: [], notice: 'sem a busca no Obsidian' }
     const excerpts = await searchObsidian(query, {
       config,
       signal,
       limit: EXCERPTS_PER_SOURCE,
       timeoutMs: OBSIDIAN_TIMEOUT_MS
     })
-    return {
-      excerpts,
-      notice: !excerpts.length && !isAnswering(config) ? 'o Obsidian não respondeu' : ''
-    }
+    const problem = harnessProblem(config)
+    if (!signal?.aborted) reportObsidian(problem)
+    return { excerpts, notice: problem ? 'sem a busca no Obsidian' : '' }
   }
 
   async function search(query, signal) {

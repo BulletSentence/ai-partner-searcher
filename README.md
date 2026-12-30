@@ -18,6 +18,17 @@ Uma janelinha que tira prints da tela onde ela está, resolve códigos, explica 
 - O modelo escolhido precisa aceitar imagens. No macOS, é preciso liberar a Gravação de Tela para o app.
 - Com a **Privacidade** ligada, o print mostra o que está atrás da janelinha; com ela desligada, essa área vai preta para a IA.
 
+## Quando algo não está funcionando
+
+Ao abrir a tela de reunião ou o modo parceiro, e de novo ao iniciar a reunião, o app testa as chaves de IA (sem gastar tokens) e, na reunião com cofre ou pasta do Harness selecionados, o Obsidian. O aviso diz a causa: chave recusada, conta sem créditos, modelo indisponível, sem internet, Ollama parado, Obsidian fechado ou chave do Obsidian recusada.
+
+- **Uma chave falha, mas há outro provedor**: as respostas usam o outro, sem perder tempo com a chave recusada.
+- **Nenhum provedor responde**: antes de iniciar, o app pergunta se você quer só gravar e transcrever. Durante a reunião, a causa aparece no lugar da resposta.
+- **Obsidian fora do ar**: as respostas seguem com o índice local, e a busca volta sozinha quando ele voltar.
+- **Modo parceiro automático**: com a chave recusada ou a conta sem créditos, os prints são pausados.
+
+A falta de créditos só aparece quando uma pergunta é feita: a verificação das chaves não a detecta.
+
 ## Recursos
 
 - Transcrição local em tempo real com Whisper.cpp, em português brasileiro ou inglês, cortada nas pausas da fala e com o vocabulário da reunião informado ao modelo.

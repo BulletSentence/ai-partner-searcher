@@ -38,7 +38,9 @@ import {
   configureAI,
   generateMeetingHelp,
   getConversationHistory,
-  getDefaultMeetingProfile
+  getDefaultMeetingProfile,
+  onServiceHealthChange,
+  serviceHealth
 } from './aiService'
 import { captureScreenAndExtractText, captureScreenForPartner } from './screenCapture'
 import { attachWindowViews, initialHubBounds } from './windowViews'
@@ -55,7 +57,13 @@ import { readFile } from 'fs/promises'
 import { copyFileSync, existsSync, mkdirSync } from 'fs'
 import { setTimeout as sleep } from 'timers/promises'
 import { exportFinalTranscript } from './harnessExport'
-import { loadHarnessSearchConfig, searchHarness } from './harnessSearch'
+import {
+  checkHarness,
+  harnessProblem,
+  loadHarnessSearchConfig,
+  searchHarness
+} from './harnessSearch'
+import { checkProviders } from './serviceHealth'
 import {
   buildKnowledgeIndex,
   findRelevantContext,
@@ -79,6 +87,7 @@ import { buildVocabulary, selectPromptTerms } from './vocabularyService'
 import {
   addProviderKey,
   configureOllama,
+  getAgentPlan,
   getProviderState,
   refreshProviderModels,
   removeProvider,
@@ -277,6 +286,10 @@ async function generateMeetingAnswer(questionText) {
         config,
         signal: controller.signal,
         timeoutMs: OBSIDIAN_TIMEOUT_MS
+      }).then((results) => {
+        // Obsidian closed (or back) in the middle of the meeting shows on the window.
+        if (!controller.signal.aborted) serviceHealth.setObsidian(harnessProblem(config))
+        return results
       })
     : null
   let diagnostic = null
@@ -340,8 +353,18 @@ async function generateMeetingAnswer(questionText) {
       mainWindow.webContents.send('on-ai-answer-status', status)
       logRuntimeEvent('provider_status', { status })
     },
-    recentConversation
+    recentConversation,
+    (message) => {
+      if (requestId !== answerRequestId || controller.signal.aborted) return
+      sendToWindow('on-ai-answer-error', message)
+    }
   )
+  answering.catch((error) => {
+    logRuntimeEvent('answer_failed', { message: error.message })
+    if (requestId === answerRequestId && !controller.signal.aborted) {
+      sendToWindow('on-ai-answer-error', `Não foi possível responder: ${error.message}`)
+    }
+  })
   if (!found) return
 
   const complement = await complementAnswer({
@@ -715,6 +738,26 @@ ipcMain.on('partner-look', (_event, question) =>
 )
 ipcMain.on('partner-pause', (_event, paused) => partnerSession?.setPaused(paused === true))
 ipcMain.on('partner-interval', (_event, seconds) => partnerSession?.setInterval(seconds))
+
+onServiceHealthChange((state) => sendToWindow('service-health', state))
+
+/** Tests the AI keys and, when the meeting uses it, Obsidian, before anything depends on them. */
+let healthCheck = 0
+ipcMain.handle('check-services', async (_event, { usesObsidian, ...folders } = {}) => {
+  const check = ++healthCheck
+  const checkObsidian = async () => {
+    if (!usesObsidian) return null
+    const problem = await checkHarness(await loadHarnessSearchConfig(folders))
+    // In a meeting Obsidian is an extra: never having connected it is not a failure.
+    return problem?.kind === 'missing' ? null : problem
+  }
+  const [providers, obsidian] = await Promise.all([
+    getAgentPlan().then((plan) => checkProviders(plan)),
+    checkObsidian().catch((error) => ({ kind: 'error', text: `Obsidian: ${error.message}` }))
+  ])
+  // A newer check (another key, another folder) has the last word.
+  return check === healthCheck ? serviceHealth.set(providers, obsidian) : serviceHealth.snapshot()
+})
 
 // IPC: Minimize Window
 ipcMain.on('minimize-window', () => {

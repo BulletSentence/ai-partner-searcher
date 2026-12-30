@@ -1302,3 +1302,58 @@ select option:focus-visible {
   color: #94a3b8;
   font-size: 0.72rem;
 }
+
+/* Something the answers depend on is not working. Amber: there is a way around it; red: none. */
+.health-notice {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 14px 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: 8px;
+  background: rgba(69, 47, 8, 0.75);
+  color: #fde68a;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.setup-body .health-notice {
+  margin: 0;
+}
+
+.health-notice.is-blocked {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(76, 20, 20, 0.75);
+  color: #fecaca;
+}
+
+.health-notice strong {
+  font-weight: 600;
+}
+
+.health-notice-text {
+  flex: 1 1 220px;
+}
+
+.health-notice-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.health-notice .modal-button {
+  padding: 4px 10px;
+  font-size: 0.72rem;
+}
+
+.answer-error {
+  padding: 10px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 8px;
+  background: rgba(76, 20, 20, 0.75);
+  color: #fecaca;
+  font-size: 0.82rem;
+}

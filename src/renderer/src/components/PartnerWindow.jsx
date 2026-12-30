@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { contextSummary } from '../contextSources'
+import HealthNotice from './HealthNotice'
 import PartnerContext from './PartnerContext'
 
 // 0 is manual: no automatic prints (see partnerSession.js in the main process).
@@ -55,6 +56,9 @@ function PartnerWindow({
   onContextChange,
   providerLabel,
   onIntervalChange,
+  health,
+  isCheckingHealth,
+  onCheckHealth,
   onSettings,
   onHome
 }) {
@@ -77,7 +81,8 @@ function PartnerWindow({
       } else if (event.type === 'start') setDraft({ question: event.question, text: '' })
       else if (event.type === 'delta') {
         setDraft((current) => current && { ...current, text: current.text + event.delta })
-      } else if (event.type === 'nothing') setDraft(null)
+      } else if (event.type === 'paused') setIsPaused(true)
+      else if (event.type === 'nothing') setDraft(null)
       else if (event.type === 'answer') {
         setDraft(null)
         setAnswers((current) => [event, ...current].slice(0, PREVIOUS_ANSWERS + 1))
@@ -107,6 +112,11 @@ function PartnerWindow({
     window.api.lookWithPartner(text)
     setQuestion('')
   }
+
+  const failingSources = [
+    useProjects && projectPaths && sourceStates.projects,
+    useObsidian && vaultPath && sourceStates.obsidian
+  ].filter((source) => source?.state === 'error')
 
   const isBusy = status.state === 'looking' || status.state === 'thinking'
   // While a new answer is being written it takes the place of the current one.
@@ -192,6 +202,23 @@ function PartnerWindow({
       >
         <span>{status.text}</span>
       </div>
+
+      <HealthNotice
+        // With no provider at all, the empty window below already says so.
+        health={providerLabel ? health : null}
+        isChecking={isCheckingHealth}
+        onRetry={onCheckHealth}
+        onSettings={onSettings}
+      />
+      {!isContextOpen && failingSources.length > 0 && (
+        <div className="health-notice" role="alert">
+          <div className="health-notice-text">
+            {failingSources.map(({ source, text }) => (
+              <p key={source}>{text}</p>
+            ))}
+          </div>
+        </div>
+      )}
 
       {isContextOpen && (
         <PartnerContext
