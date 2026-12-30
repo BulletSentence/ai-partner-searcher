@@ -47,7 +47,9 @@ import { captureScreenAndExtractText, captureScreenForPartner } from './screenCa
 import { attachWindowViews, initialHubBounds, isHubView } from './windowViews'
 import { createShortcuts } from './shortcuts'
 import { createFocusKeeper } from './windowFocus'
+import { createClickThrough } from './clickThrough'
 import { createMenuBarIcon } from './menuBar'
+import { WINDOW_DISPLAY, describeDisplays } from './displays'
 import { createPartnerSession, partnerInstructions } from './partnerSession'
 import {
   createMeetingRecorder,
@@ -186,6 +188,7 @@ let meetingDiagnostics = []
 // Partner mode, while its window is open.
 let partnerSession = null
 let partnerKnowledge = null
+let partnerDisplayId = WINDOW_DISPLAY
 
 function isMeetingFolder(folder) {
   return typeof folder === 'string' && folder.startsWith(meetingsDirectory)
@@ -432,6 +435,40 @@ function toggleWindow() {
 }
 
 const windowFocus = createFocusKeeper(() => mainWindow)
+const clickThrough = createClickThrough({
+  getWindow: () => mainWindow,
+  getPointer: () => screen.getCursorScreenPoint()
+})
+
+// The meeting's top bar (.hud-topbar) keeps taking clicks while the rest lets them through.
+const MEETING_BAR_HEIGHT = 32
+
+/** In a meeting, whether clicks stay in the window or go to the program behind it. */
+function setMeetingInteractive(interactive) {
+  if (!mainWindow) return
+  clickThrough.setStrip(interactive ? null : MEETING_BAR_HEIGHT)
+  mainWindow.webContents.send('window-unlocked', interactive)
+}
+
+// The shortcut opened the meeting window to clicks; it closes again when the keyboard leaves.
+let isMeetingOpenedByShortcut = false
+
+function onWindowFocusChange(focused) {
+  if (!focused) {
+    windowFocus.onBlur()
+    if (isMeetingOpenedByShortcut) {
+      isMeetingOpenedByShortcut = false
+      if (currentMeetingData && !isHubView()) setMeetingInteractive(false)
+    }
+  }
+  clickThrough.update()
+  sendToWindow('window-focus', focused)
+}
+
+ipcMain.on('set-click-strip', (_event, height) => {
+  clickThrough.setStrip(height)
+  sendToWindow('window-focus', Boolean(mainWindow?.isFocused()))
+})
 
 ipcMain.on('focus:hold', () => windowFocus.hold())
 ipcMain.on('focus:release', () => windowFocus.release())
@@ -444,7 +481,12 @@ const shortcuts = createShortcuts({
     capture: () => captureFromShortcut(),
     toggle: () => toggleWindow(),
     focus: () => {
-      if (windowFocus.toggle()) mainWindow.webContents.send('focus-taken')
+      if (!windowFocus.toggle()) return
+      if (currentMeetingData && !isHubView()) {
+        isMeetingOpenedByShortcut = true
+        setMeetingInteractive(true)
+      }
+      mainWindow.webContents.send('focus-taken')
     }
   },
   isMac: process.platform === 'darwin'
@@ -483,9 +525,12 @@ function createWindow() {
   })
 
   mainWindow.setContentProtection(CONTENT_PROTECTION)
-  mainWindow.on('blur', () => windowFocus.onBlur())
+  mainWindow.on('focus', () => onWindowFocusChange(true))
+  mainWindow.on('blur', () => onWindowFocusChange(false))
   attachWindowViews(mainWindow, (view) => {
     if (view !== 'partner') stopPartner()
+    // The floating button takes clicks, and so does a meeting brought back from it.
+    if (view === 'hub') setMeetingInteractive(true)
   })
 
   if (process.platform === 'darwin') {
@@ -756,8 +801,9 @@ function stopPartner() {
 }
 
 // IPC: Partner mode. It lives only while its window is open and saves nothing to disk.
-ipcMain.on('partner-start', (_event, { intervalSeconds, language, context } = {}) => {
+ipcMain.on('partner-start', (_event, { intervalSeconds, displayId, language, context } = {}) => {
   stopPartner()
+  partnerDisplayId = displayId
   const knowledge = createPartnerKnowledge({
     buildIndex: buildKnowledgeIndex,
     searchIndex: searchKnowledgeIndex,
@@ -772,7 +818,7 @@ ipcMain.on('partner-start', (_event, { intervalSeconds, language, context } = {}
   knowledge.configure(context)
   const session = createPartnerSession({
     intervalSeconds,
-    capture: () => captureScreenForPartner(mainWindow),
+    capture: () => captureScreenForPartner(mainWindow, partnerDisplayId),
     answer: (request) =>
       knowledge.answer(request, { ask: answerFromScreen, system: partnerInstructions(language) }),
     emit: (event) => {
@@ -788,6 +834,10 @@ ipcMain.on('partner-look', (_event, question) =>
   partnerSession?.lookNow(typeof question === 'string' ? question.trim().slice(0, 2_000) : '')
 )
 ipcMain.on('partner-pause', (_event, paused) => partnerSession?.setPaused(paused === true))
+ipcMain.on('partner-display', (_event, displayId) => {
+  partnerDisplayId = displayId
+})
+ipcMain.handle('displays:list', () => describeDisplays(screen.getAllDisplays()))
 ipcMain.on('partner-interval', (_event, seconds) => partnerSession?.setInterval(seconds))
 
 onServiceHealthChange((state) => sendToWindow('service-health', state))
@@ -871,10 +921,7 @@ ipcMain.on('stop-meeting', () => {
   }
 
   // Unlock mouse events and notify renderer
-  if (mainWindow) {
-    mainWindow.setIgnoreMouseEvents(false)
-    mainWindow.webContents.send('window-unlocked', true)
-  }
+  setMeetingInteractive(true)
 })
 
 // IPC: Start meeting.
@@ -919,9 +966,7 @@ ipcMain.on('start-meeting', async (_event, data) => {
 
   // Lock click-through on start, unless the meeting was already collapsed into the hub
   if (mainWindow && !isHubView()) {
-    // Keep the HUD click-through by default; hovering the top bar enables controls.
-    mainWindow.setIgnoreMouseEvents(true, { forwardToDesktop: true })
-    mainWindow.webContents.send('window-unlocked', false)
+    setMeetingInteractive(false)
   }
 })
 
@@ -1039,17 +1084,11 @@ ipcMain.on('set-knowledge-source-filter', (_event, source) => {
 
 // IPC: Interactive and Clickthrough Window Hover controls
 ipcMain.on('set-window-interactive', () => {
-  if (mainWindow) {
-    mainWindow.setIgnoreMouseEvents(false)
-    mainWindow.webContents.send('window-unlocked', true)
-  }
+  setMeetingInteractive(true)
 })
 
 ipcMain.on('set-window-clickthrough', () => {
-  if (mainWindow) {
-    mainWindow.setIgnoreMouseEvents(true, { forwardToDesktop: true })
-    mainWindow.webContents.send('window-unlocked', false)
-  }
+  setMeetingInteractive(false)
 })
 
 // IPC: Standard Window Maximize
@@ -1178,6 +1217,11 @@ app.whenReady().then(() => {
   // The installed app is born without a Dock icon (LSUIElement); this does the same in development.
   if (process.platform === 'darwin') app.setActivationPolicy('accessory')
   createWindow()
+  for (const change of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on(change, () =>
+      sendToWindow('displays-changed', describeDisplays(screen.getAllDisplays()))
+    )
+  }
   createMenuBarIcon({
     isWindowVisible: () => Boolean(mainWindow?.isVisible()),
     onToggle: toggleWindow,

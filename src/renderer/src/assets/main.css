@@ -1105,7 +1105,7 @@ body {
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 16px;
-  background: rgba(15, 15, 20, max(var(--hud-alpha, 0.62), 0.8));
+  background: rgba(15, 15, 20, var(--hud-alpha, 0.62));
   backdrop-filter: blur(16px);
   color: #f1f5f9;
 }
@@ -1140,6 +1140,12 @@ body {
 
 .partner-options {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.partner-display-select {
+  max-width: 190px;
 }
 
 .partner-options button,

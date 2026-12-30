@@ -110,6 +110,8 @@ function App() {
     backgroundOpacity: 62,
     // Partner mode: seconds between two prints of the screen; 0 is manual.
     partnerInterval: 15,
+    // The monitor it looks at; 0 is the one where its window is.
+    partnerDisplay: 0,
     // Clicking the window leaves the keyboard with the program in use.
     keepOtherAppFocused: true,
     // Its optional sources, each on or off by itself. An empty vault means the meeting's vault.
@@ -975,6 +977,10 @@ function App() {
     return (
       <PartnerWindow
         interval={formData.partnerInterval}
+        display={formData.partnerDisplay}
+        onDisplayChange={(partnerDisplay) =>
+          setFormData((current) => ({ ...current, partnerDisplay }))
+        }
         language={formData.language}
         context={{
           useProjects: formData.partnerUseProjects,
@@ -988,6 +994,7 @@ function App() {
           setFormData((current) => ({ ...current, partnerInterval }))
         }
         health={health}
+        letsClicksThrough={formData.keepOtherAppFocused}
         onShortcutsSaved={saveShortcuts}
         isCheckingHealth={isCheckingHealth}
         onCheckHealth={checkServices}
@@ -1286,7 +1293,7 @@ function App() {
                 </div>
                 <label className="settings-range">
                   <span>
-                    Opacidade do fundo durante a reunião
+                    Opacidade do fundo na reunião e no modo parceiro
                     <strong>{formData.backgroundOpacity}%</strong>
                   </span>
                   <input
@@ -1322,7 +1329,7 @@ function App() {
                       }))
                     }
                   />
-                  Clicar no DataWatch sem tirar o foco do outro programa
+                  Deixar o teclado e os cliques com o outro programa
                 </label>
                 <ShortcutSettings onSaved={saveShortcuts} />
               </section>
@@ -2418,7 +2425,6 @@ function App() {
       {/* Draggable Top Bar */}
       <div
         className="hud-topbar"
-        onMouseEnter={() => window.api.setWindowInteractive()}
         style={{
           display: 'flex',
           justifyContent: 'space-between',

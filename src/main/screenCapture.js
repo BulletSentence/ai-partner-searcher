@@ -1,17 +1,18 @@
 import { desktopCapturer, nativeImage, screen, systemPreferences } from 'electron'
 import Tesseract from 'tesseract.js'
+import { pickDisplay } from './displays'
 
 const PARTNER_MAX_WIDTH = 1920
 const SIGNATURE_WIDTH = 64
 const SIGNATURE_HEIGHT = 36
 
 /**
- * Takes a picture of the screen where the app's window is, for the partner mode. It stays in
- * memory only. With the privacy mode on, the picture shows what is behind the app's window; with it
+ * Takes a picture of the chosen screen, or of the one where the app's window is, for the partner
+ * mode. It stays in memory only. With the privacy mode on, the picture shows what is behind the app's window; with it
  * off, the window is blacked out, so its answers are never read back.
  * @returns {Promise<{image: {mimeType: string, data: string}, signature: number[]}>}
  */
-export async function captureScreenForPartner(window) {
+export async function captureScreenForPartner(window, displayId) {
   if (
     process.platform === 'darwin' &&
     ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))
@@ -21,13 +22,17 @@ export async function captureScreenForPartner(window) {
     )
   }
   const windowBounds = window.getBounds()
-  const display = screen.getDisplayMatching(windowBounds)
+  const displays = screen.getAllDisplays()
+  const display = pickDisplay(displays, displayId, screen.getDisplayMatching(windowBounds))
   const width = Math.min(PARTNER_MAX_WIDTH, Math.round(display.size.width * display.scaleFactor))
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
     thumbnailSize: { width, height: Math.round((width * display.size.height) / display.size.width) }
   })
-  const source = sources.find(({ display_id: id }) => id === String(display.id)) || sources[0]
+  // With several monitors, another one's picture must never be sent in place of the right one.
+  const source =
+    sources.find(({ display_id: id }) => id === String(display.id)) ||
+    (displays.length === 1 ? sources[0] : null)
   if (!source || source.thumbnail.isEmpty()) throw new Error('Não foi possível ver a tela.')
 
   const size = source.thumbnail.getSize()

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { contextSummary } from '../contextSources'
+import { shortcutLabel } from '../shortcutKeys'
 import HealthNotice from './HealthNotice'
 import PartnerContext from './PartnerContext'
 import ShortcutSettings from './ShortcutSettings'
@@ -10,6 +11,8 @@ import ShortcutSettings from './ShortcutSettings'
 const MANUAL = 0
 const INTERVALS = [5, 10, 15, 30, 60]
 const PREVIOUS_ANSWERS = 3
+// The monitor where this window is (see displays.js in the main process).
+const WINDOW_DISPLAY = 0
 
 function CopyButton({ getText }) {
   const [label, setLabel] = useState('Copiar')
@@ -52,9 +55,12 @@ function Answer({ children }) {
 /** Partner mode: watches the screen and shows what it solved, newest first. */
 function PartnerWindow({
   interval,
+  display,
+  onDisplayChange,
   language,
   context,
   onContextChange,
+  letsClicksThrough,
   onShortcutsSaved,
   providerLabel,
   onIntervalChange,
@@ -73,10 +79,15 @@ function PartnerWindow({
   // Which panel takes the place of the answers: 'context', 'shortcuts' or none.
   const [panel, setPanel] = useState(null)
   const isContextOpen = panel === 'context'
+  const [displays, setDisplays] = useState([])
+  const [hasFocus, setHasFocus] = useState(false)
+  const [focusKeys, setFocusKeys] = useState('')
+  const answersRef = useRef(null)
+  const questionRef = useRef(null)
   const togglePanel = (name) => setPanel((current) => (current === name ? null : name))
   // Whether each source is being prepared, ready or failing, as the main process reports it.
   const [sourceStates, setSourceStates] = useState({})
-  const optionsRef = useRef({ intervalSeconds: interval, language, context })
+  const optionsRef = useRef({ intervalSeconds: interval, displayId: display, language, context })
 
   useEffect(() => {
     const unsubscribe = window.api.onPartnerEvent((event) => {
@@ -99,6 +110,47 @@ function PartnerWindow({
       window.api.stopPartner()
     }
   }, [])
+
+  useEffect(() => {
+    window.api.getDisplays().then(setDisplays)
+    return window.api.onDisplaysChanged(setDisplays)
+  }, [])
+
+  useEffect(() => {
+    const unsubscribe = window.api.onWindowFocus(setHasFocus)
+    window.api.getShortcuts().then(({ focus }) => setFocusKeys(focus))
+    return () => {
+      unsubscribe()
+      window.api.setClickStrip(null)
+    }
+  }, [])
+
+  // Clicks on the answers go to the program behind; what is above them keeps working. An open panel,
+  // or the button to add a provider, needs the whole window.
+  const needsWholeWindow = !letsClicksThrough || panel !== null || !providerLabel
+  useLayoutEffect(() => {
+    if (needsWholeWindow) {
+      window.api.setClickStrip(null)
+      return
+    }
+    const report = () =>
+      window.api.setClickStrip(Math.round(answersRef.current.getBoundingClientRect().top))
+    report()
+    // Notices come and go above the answers, which changes the height left for them.
+    const observer = new ResizeObserver(report)
+    observer.observe(answersRef.current)
+    return () => observer.disconnect()
+  }, [needsWholeWindow])
+
+  const toggleInteraction = () => {
+    if (hasFocus) window.api.releaseFocus()
+    else {
+      window.api.holdFocus()
+      questionRef.current?.focus()
+    }
+  }
+  const focusKeysLabel = focusKeys ? shortcutLabel(focusKeys, window.api.isMac) : ''
+  const isPassing = !needsWholeWindow && !hasFocus
 
   const { useProjects, projectPaths, useObsidian, vaultPath } = context
   useEffect(() => {
@@ -136,6 +188,21 @@ function PartnerWindow({
         <span className="bar-title drag-handle" title="Arraste para mover a janela">
           Modo parceiro
         </span>
+        {letsClicksThrough && (
+          <button
+            type="button"
+            className="topbar-text-button"
+            title={
+              (hasFocus
+                ? 'Deixar os cliques passarem para o programa de trás'
+                : 'Rolar, selecionar e digitar nesta janela') +
+              (focusKeysLabel ? ` (${focusKeysLabel})` : '')
+            }
+            onClick={toggleInteraction}
+          >
+            {hasFocus ? 'Atravessar' : 'Interagir'}
+          </button>
+        )}
         <button
           type="button"
           className="topbar-text-button"
@@ -199,6 +266,28 @@ function PartnerWindow({
             ))}
           </select>
         </label>
+        {displays.length > 1 && (
+          <label title="Qual monitor aparece nos prints">
+            <span className="opt-label">Tela</span>
+            <select
+              className="answer-count-select partner-display-select"
+              // An unplugged monitor falls back to the window's, and is used again when it returns.
+              value={displays.some(({ id }) => id === display) ? display : WINDOW_DISPLAY}
+              onChange={(event) => {
+                const id = Number(event.target.value)
+                onDisplayChange(id)
+                window.api.setPartnerDisplay(id)
+              }}
+            >
+              <option value={WINDOW_DISPLAY}>Onde está a janela</option>
+              {displays.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={() => togglePanel('context')}
@@ -250,11 +339,16 @@ function PartnerWindow({
               Fechar
             </button>
           </div>
-          <ShortcutSettings onSaved={onShortcutsSaved} />
+          <ShortcutSettings
+            onSaved={(shortcuts) => {
+              setFocusKeys(shortcuts.focus)
+              onShortcutsSaved(shortcuts)
+            }}
+          />
         </section>
       )}
 
-      <div className="partner-answers markdown-content" hidden={panel !== null}>
+      <div ref={answersRef} className="partner-answers markdown-content" hidden={panel !== null}>
         {current ? (
           <>
             {current.question && <div className="answer-question">{current.question}</div>}
@@ -303,9 +397,14 @@ function PartnerWindow({
         <input
           aria-label="Pergunta sobre a tela"
           data-question-field
+          ref={questionRef}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
-          placeholder="Pergunte sobre o que está na tela…"
+          placeholder={
+            isPassing
+              ? `${focusKeysLabel ? `Aperte ${focusKeysLabel}` : 'Clique em Interagir'} para perguntar…`
+              : 'Pergunte sobre o que está na tela…'
+          }
         />
         <button
           type="submit"

@@ -23,6 +23,12 @@ const api = {
     ipcRenderer.on('on-ai-answer-delta', (_event, value) => callback(value)),
   onAiAnswerError: (callback) =>
     ipcRenderer.on('on-ai-answer-error', (_event, message) => callback(message)),
+  setClickStrip: (height) => ipcRenderer.send('set-click-strip', height),
+  onWindowFocus: (callback) => {
+    const listener = (_event, focused) => callback(focused)
+    ipcRenderer.on('window-focus', listener)
+    return () => ipcRenderer.removeListener('window-focus', listener)
+  },
   holdFocus: () => ipcRenderer.send('focus:hold'),
   releaseFocus: () => ipcRenderer.send('focus:release'),
   onFocusTaken: (callback) => ipcRenderer.on('focus-taken', () => callback()),
@@ -63,6 +69,13 @@ const api = {
   lookWithPartner: (question = '') => ipcRenderer.send('partner-look', question),
   setPartnerPaused: (paused) => ipcRenderer.send('partner-pause', paused),
   setPartnerContext: (context) => ipcRenderer.send('partner-context', context),
+  setPartnerDisplay: (displayId) => ipcRenderer.send('partner-display', displayId),
+  getDisplays: () => ipcRenderer.invoke('displays:list'),
+  onDisplaysChanged: (callback) => {
+    const listener = (_event, displays) => callback(displays)
+    ipcRenderer.on('displays-changed', listener)
+    return () => ipcRenderer.removeListener('displays-changed', listener)
+  },
   setPartnerInterval: (seconds) => ipcRenderer.send('partner-interval', seconds),
   onPartnerEvent: (callback) => {
     const listener = (_event, value) => callback(value)
