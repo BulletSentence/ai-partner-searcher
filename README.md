@@ -11,7 +11,9 @@ O app abre como um botão redondo no canto da tela, sempre por cima das outras j
 Uma janelinha que tira prints da tela onde ela está, resolve códigos, explica erros e responde às perguntas que encontrar.
 
 - **Prints**: a cada 5, 10, 15, 30 ou 60 segundos, ou **Manual**, em que só há print quando você pede. A escolha fica salva.
-- **Tirar print** (ou `Ctrl/Cmd+Shift+S`) responde na hora, em qualquer frequência. O campo de baixo faz uma pergunta sobre o que está na tela.
+- **Tirar print** (ou o atalho, `Ctrl/Cmd+Shift+S` de fábrica) responde na hora, em qualquer frequência. O campo de baixo faz uma pergunta sobre o que está na tela.
+- **Atalhos**, na barra da janelinha e em **Configurações**, troca as teclas de tirar print e de **ocultar ou mostrar a janela** (`Ctrl+Alt+H`; no Mac, `⌃⌥H`). O de ocultar vale para qualquer tela do app. Eles funcionam com outro programa na frente. Oculta, a janela continua trabalhando: a reunião grava e responde, e o parceiro automático segue tirando prints. O ícone de três linhas na barra de menus (na bandeja, no Windows) também a oculta, mostra e fecha o app, que não aparece no Dock.
+- **Sem tirar o foco**: clicar no DataWatch deixa o teclado com o programa em uso. Para digitar nele, clique num campo de texto ou aperte `Insert` (configurável; os teclados da Apple não têm essa tecla); `Insert` de novo, `Esc` ou um clique no outro programa devolvem o teclado. Dá para desligar em **Configurações**.
 - No automático, um print só vai para a IA quando a tela muda de forma visível, e **Pausar** interrompe tudo.
 - Os prints ficam só na memória, mas são **enviados inteiros ao provedor de IA escolhido**: feche ou esconda dados sensíveis, ou use o modo Manual. Com o Ollama, nada sai do computador.
 - **Contexto** escolhe onde o parceiro pode buscar: até 5 pastas de projeto (índice local, separado do da reunião), o Obsidian (MCP, Omnisearch ou REST, com a mesma configuração descrita em [Busca no Harness](#busca-no-harness)), os dois ou nenhum. Com alguma fonte ligada, a IA primeiro diz o que procurar e depois responde: são duas consultas por resposta, e os trechos encontrados também vão ao provedor.
@@ -37,12 +39,12 @@ A falta de créditos só aparece quando uma pergunta é feita: a verificação d
 - Resposta automática apenas para perguntas do cliente; a sua fala é transcrita e gravada, mas não dispara respostas.
 - Captura de áudio do sistema ou microfone em Linux com PulseAudio/PipeWire.
 - Janela transparente, sem moldura e sempre no topo para acompanhar a reunião, com tema escuro ou claro e opacidade do fundo ajustável.
-- Modo privacidade, ligado sempre que o app abre, desde o botão flutuante: nenhuma tela do app aparece em prints nem no compartilhamento de tela, incluindo listas e dicas. As janelas do sistema para escolher pastas e o ícone no Dock não são cobertos.
+- Modo privacidade, ligado sempre que o app abre, desde o botão flutuante: nenhuma tela do app aparece em prints nem no compartilhamento de tela, incluindo listas e dicas. As janelas do sistema para escolher pastas e o ícone na barra de menus não são cobertos.
 - Campo de contexto da reunião, caminhos de projetos e caminho do vault Obsidian.
 - Índice local rápido para Markdown, texto, JSON, YAML e arquivos de código, com o vault indexado primeiro e uma cota própria para cada pasta.
 - Busca de trechos relevantes: somente os trechos selecionados acompanham a pergunta enviada à IA.
 - Fallback local para o vault configurado quando uma integração MCP não estiver disponível.
-- OCR de tela com `Ctrl+Shift+S` para incluir conteúdo visível no contexto (no modo parceiro, o atalho tira um print).
+- OCR de tela com o atalho de tirar print (`Ctrl/Cmd+Shift+S`, configurável) para incluir conteúdo visível no contexto (no modo parceiro, o atalho tira um print).
 - Histórico inclui provedor, fontes consultadas e métricas de latência por resposta.
 - Histórico de reuniões com exportação para o Harness (a reunião enviada fica marcada) e exclusão com confirmação, pela Lixeira.
 - Chaves de API da OpenAI, Claude (Anthropic) e Gemini configuradas na própria tela, guardadas criptografadas; o provedor é reconhecido pela chave e os modelos disponíveis são listados.
@@ -144,7 +146,7 @@ npm run dev
 2. Escolha o idioma e o modelo do agente (na primeira vez, cadastre uma chave em **Configurações**).
 3. Clique em **Iniciar reunião**. As fontes locais são indexadas antes da captura começar.
 4. Acompanhe a transcrição e a resposta sugerida; a interface lista os arquivos usados como base quando houver correspondência local.
-5. Use o botão **Perguntar** para que a sua própria fala no microfone seja respondida pelo copiloto (no Linux e no Windows ele alterna a origem do áudio) e `Ctrl+Shift+S` para OCR.
+5. Use o botão **Perguntar** para que a sua própria fala no microfone seja respondida pelo copiloto (no Linux e no Windows ele alterna a origem do áudio) e o atalho de tirar print para OCR.
 6. Encerre a reunião para fechar a gravação.
 
 ## Histórico de reuniões

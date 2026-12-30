@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import HealthNotice from './components/HealthNotice'
 import Hub from './components/Hub'
+import ShortcutSettings from './components/ShortcutSettings'
 import PartnerWindow from './components/PartnerWindow'
 
 function withoutDeleted(sessions, deleted) {
@@ -109,6 +110,8 @@ function App() {
     backgroundOpacity: 62,
     // Partner mode: seconds between two prints of the screen; 0 is manual.
     partnerInterval: 15,
+    // Clicking the window leaves the keyboard with the program in use.
+    keepOtherAppFocused: true,
     // Its optional sources, each on or off by itself. An empty vault means the meeting's vault.
     partnerUseProjects: false,
     partnerProjectPaths: '',
@@ -813,6 +816,14 @@ function App() {
     closeSettingsRef.current = closeSettings
   })
 
+  const saveShortcuts = ({ capture, toggle, focus }) =>
+    setFormData((current) => ({
+      ...current,
+      shortcutCapture: capture,
+      shortcutToggle: toggle,
+      shortcutFocus: focus
+    }))
+
   // The meeting waiting for confirmation in the delete modal.
   const [pendingDelete, setPendingDelete] = useState(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -977,6 +988,7 @@ function App() {
           setFormData((current) => ({ ...current, partnerInterval }))
         }
         health={health}
+        onShortcutsSaved={saveShortcuts}
         isCheckingHealth={isCheckingHealth}
         onCheckHealth={checkServices}
         onSettings={() => openSettingsFrom('partner')}
@@ -1295,6 +1307,24 @@ function App() {
                   Mais baixo deixa ver o que está atrás da janela; o texto continua opaco. A tela de
                   configuração fica sempre um pouco mais opaca.
                 </p>
+              </section>
+
+              <section className="settings-section">
+                <h4>Foco e atalhos</h4>
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={formData.keepOtherAppFocused}
+                    onChange={(event) =>
+                      setFormData((current) => ({
+                        ...current,
+                        keepOtherAppFocused: event.target.checked
+                      }))
+                    }
+                  />
+                  Clicar no DataWatch sem tirar o foco do outro programa
+                </label>
+                <ShortcutSettings onSaved={saveShortcuts} />
               </section>
 
               {(() => {
@@ -2973,6 +3003,7 @@ function App() {
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                   <input
                     aria-label="Pergunta manual"
+                    data-question-field
                     value={manualQuestion}
                     onChange={(event) => setManualQuestion(event.target.value)}
                     onKeyDown={(event) => {
