@@ -77,6 +77,8 @@ function Complement({ value, showSources }) {
   )
 }
 
+const AUDIO_STALL_MS = 4_000
+
 function App() {
   // The hub is the home screen; each mode is a view of the same window.
   const [view, setView] = useState('hub')
@@ -154,6 +156,12 @@ function App() {
   const [sourceFilter, setSourceFilter] = useState('all')
   const [hasLoadedSettings, setHasLoadedSettings] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
+  const lastAudioAtRef = useRef(0)
+  // During a meeting, no audio at all is arriving (silence still arrives, as level 0).
+  const [isAudioStalled, setIsAudioStalled] = useState(false)
+  // Answers finished so far, and how many of them were there when the meeting was collapsed.
+  const [answersDone, setAnswersDone] = useState(0)
+  const [answersSeen, setAnswersSeen] = useState(0)
   const [audioSource, setAudioSource] = useState('SYSTEM')
   const [isClickThrough, setIsClickThrough] = useState(true)
   const transcriptEndRef = useRef(null)
@@ -475,15 +483,31 @@ function App() {
         setAiSources(sources)
         setAiLatency(data.latency || null)
         setIsAnswerStreaming(false)
+        setAnswersDone((count) => count + 1)
         setAnswerStatus('Resposta pronta')
       }
     })
 
     // Listen for audio levels
     window.api.onAudioLevel((level) => {
+      lastAudioAtRef.current = Date.now()
       setAudioLevel(level)
     })
   }, [])
+
+  // Only on the Mac is the audio continuous; elsewhere the system may send nothing in silence.
+  useEffect(() => {
+    if (!isSetupComplete || !window.api.isMac) return
+    lastAudioAtRef.current = Date.now()
+    const timer = setInterval(
+      () => setIsAudioStalled(Date.now() - lastAudioAtRef.current > AUDIO_STALL_MS),
+      1_000
+    )
+    return () => {
+      clearInterval(timer)
+      setIsAudioStalled(false)
+    }
+  }, [isSetupComplete])
 
   // Auto-scroll the live transcript view to the latest entry
   useEffect(() => {
@@ -561,7 +585,7 @@ function App() {
 
   // Grows or shrinks the window so the answers fit, as long as automatic height is on.
   useEffect(() => {
-    if (!isSetupComplete || !formData.autoHeight) return
+    if (view !== 'meeting' || !isSetupComplete || !formData.autoHeight) return
     const area = answerAreaRef.current
     const content = answerContentRef.current
     if (!area || !content || typeof ResizeObserver === 'undefined') return
@@ -581,7 +605,7 @@ function App() {
       clearTimeout(timer)
       observer.disconnect()
     }
-  }, [isSetupComplete, formData.autoHeight, formData.transcriptCollapsed])
+  }, [view, isSetupComplete, formData.autoHeight, formData.transcriptCollapsed])
 
   const handleStop = () => {
     window.api.stopMeeting()
@@ -862,6 +886,39 @@ function App() {
     color: '#22d3ee',
     fontWeight: '600',
     whiteSpace: 'nowrap'
+  }
+
+  // A meeting collapsed into the button: it goes on recording, and no other mode can start.
+  if (view === 'hub' && isSetupComplete) {
+    const resume = () => openView('meeting')
+    return (
+      <Hub
+        onResume={resume}
+        recording={{
+          level: audioLevel,
+          isStalled: isAudioStalled,
+          isAnswering: isAnswerStreaming,
+          newAnswers: answersDone - answersSeen
+        }}
+        items={[
+          {
+            id: 'resume',
+            icon: '🎙️',
+            label: 'Voltar à reunião',
+            description: 'A gravação, a transcrição e as respostas continuam',
+            onSelect: resume
+          },
+          {
+            id: 'quit',
+            icon: '✕',
+            label: 'Encerrar e sair',
+            description: 'Salva a gravação e fecha o DataWatch',
+            minor: true,
+            onSelect: () => window.api.close()
+          }
+        ]}
+      />
+    )
   }
 
   if (view === 'hub') {
@@ -2324,6 +2381,27 @@ function App() {
             }}
           >
             {isClickThrough ? 'Interagir' : 'Atravessar'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAnswersSeen(answersDone)
+              openView('hub')
+            }}
+            className="window-control-btn"
+            title="Recolher para o botão flutuante; a reunião continua gravando e respondendo"
+            style={{
+              background: 'none',
+              border: '1px solid rgba(34, 211, 238, 0.3)',
+              borderRadius: '6px',
+              color: '#cbd5e1',
+              cursor: 'pointer',
+              fontSize: '0.7rem',
+              padding: '3px 8px',
+              WebkitAppRegion: 'no-drag'
+            }}
+          >
+            Recolher
           </button>
           <span
             onClick={handleStop}

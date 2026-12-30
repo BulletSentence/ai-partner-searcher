@@ -44,6 +44,11 @@ function workAreaAt(point) {
   return screen.getDisplayNearestPoint(point).workArea
 }
 
+/** True while the window is the floating button, whose size only the hub may change. */
+export function isHubView() {
+  return view === 'hub'
+}
+
 /** Bounds the hub window should be created with. */
 export function initialHubBounds() {
   button = defaultButton(screen.getPrimaryDisplay().workArea)
@@ -118,6 +123,8 @@ function showView(next) {
     placement = hubPlacement(button, workAreaAt(button))
     // The hub may appear under the pointer that clicked "Início"; it opens on the next hover.
     waitForLeave = true
+    // A meeting collapsed into the hub may have been letting clicks through.
+    window.setIgnoreMouseEvents(false)
     window.setMinimumSize(1, 1)
     window.setResizable(false)
     window.setHasShadow(false)

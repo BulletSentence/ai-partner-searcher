@@ -4,7 +4,7 @@ Copiloto de reuniões local: transcreve a conversa em tempo real e sugere respos
 
 ## Início: o botão flutuante
 
-O app abre como um botão redondo no canto da tela, sempre por cima das outras janelas. Passe o mouse e aparecem os balões: **Modo parceiro**, **Nova reunião**, **Configurações** e **Sair**. Arraste o botão para mudá-lo de lugar. Nos dois modos, **Início** volta para ele. Para acrescentar um modo, inclua um item na lista passada ao `Hub` em `App.jsx` e, se ele tiver janela própria, o tamanho dela em `windowViews.js`.
+O app abre como um botão redondo no canto da tela, sempre por cima das outras janelas. Passe o mouse e aparecem os balões: **Modo parceiro**, **Nova reunião**, **Configurações** e **Sair**. Arraste o botão para mudá-lo de lugar. Nos dois modos, **Início** volta para ele. Com a reunião em andamento, **Recolher** faz o mesmo sem encerrá-la: a gravação e a transcrição continuam, o ícone vira barras vermelhas que se movem com o áudio dos participantes e um clique nele traz a janela de volta. As perguntas continuam sendo respondidas: um anel azul girando indica uma resposta sendo escrita e o número azul conta as que chegaram desde que a janela foi recolhida. No Mac, o ícone fica amarelo se nenhum áudio estiver chegando. Os outros modos ficam disponíveis de novo quando a reunião termina. Para acrescentar um modo, inclua um item na lista passada ao `Hub` em `App.jsx` e, se ele tiver janela própria, o tamanho dela em `windowViews.js`.
 
 ## Modo parceiro
 

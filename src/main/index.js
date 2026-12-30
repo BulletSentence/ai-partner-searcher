@@ -43,7 +43,7 @@ import {
   serviceHealth
 } from './aiService'
 import { captureScreenAndExtractText, captureScreenForPartner } from './screenCapture'
-import { attachWindowViews, initialHubBounds } from './windowViews'
+import { attachWindowViews, initialHubBounds, isHubView } from './windowViews'
 import { createPartnerSession, partnerInstructions } from './partnerSession'
 import {
   createMeetingRecorder,
@@ -777,6 +777,8 @@ let transcriptWindowCollapsed = false
 const AUTO_HEIGHT_MIN = 360
 ipcMain.on('fit-window-height', (_event, height) => {
   if (!mainWindow || mainWindow.isDestroyed() || !currentMeetingData) return
+  // A late report must not stretch the floating button of a collapsed meeting.
+  if (isHubView()) return
   if (mainWindow.isMaximized() || mainWindow.isFullScreen() || !Number.isFinite(height)) return
   const bounds = mainWindow.getBounds()
   const workArea = screen.getDisplayMatching(bounds).workArea
@@ -863,8 +865,8 @@ ipcMain.on('start-meeting', async (_event, data) => {
   // Start audio capture in system monitor mode initially
   switchAudioSource('system')
 
-  // Lock click-through on start
-  if (mainWindow) {
+  // Lock click-through on start, unless the meeting was already collapsed into the hub
+  if (mainWindow && !isHubView()) {
     // Keep the HUD click-through by default; hovering the top bar enables controls.
     mainWindow.setIgnoreMouseEvents(true, { forwardToDesktop: true })
     mainWindow.webContents.send('window-unlocked', false)

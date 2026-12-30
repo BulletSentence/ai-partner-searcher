@@ -903,6 +903,96 @@ body {
   color: #ecfeff;
 }
 
+/* A meeting is being recorded behind the button: red and moving; amber when no audio arrives. */
+.hub-button.is-recording {
+  --recording: #f87171;
+  border-color: var(--recording);
+}
+
+.hub-button.is-stalled {
+  --recording: #fbbf24;
+}
+
+.hub-bars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+}
+
+.hub-bars span {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--recording);
+  transition: height 0.12s ease-out;
+}
+
+.hub-button.is-recording::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #0f172a;
+  border-radius: 50%;
+  background: var(--recording);
+  animation: hub-recording 1.6s ease-in-out infinite;
+}
+
+.hub-button.is-stalled::after {
+  animation: none;
+}
+
+/* An answer is being written. */
+.hub-button.is-answering::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 2px solid transparent;
+  border-top-color: #22d3ee;
+  border-right-color: #22d3ee;
+  border-radius: 50%;
+  animation: hub-answering 0.9s linear infinite;
+}
+
+/* Answers that arrived while the meeting was collapsed. */
+.hub-badge {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  border: 2px solid #0f172a;
+  border-radius: 50%;
+  background: #22d3ee;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+@keyframes hub-answering {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hub-recording {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-button.is-recording::after,
+  .hub-button.is-answering::before {
+    animation: none;
+  }
+}
+
 .hub-up .hub-button {
   bottom: 0;
 }
