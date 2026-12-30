@@ -46,6 +46,23 @@ function Hub({ items, onResume, recording }) {
     return unsubscribe
   }, [])
 
+  // Linux does not tell the main process where the pointer is once it leaves the window.
+  useEffect(() => {
+    if (!window.api.isLinux) return
+    const page = document.documentElement
+    const enter = () => window.api.setHubHover(true)
+    const leave = () => window.api.setHubHover(false)
+    page.addEventListener('pointerenter', enter)
+    page.addEventListener('pointermove', enter)
+    page.addEventListener('pointerleave', leave)
+    return () => {
+      leave()
+      page.removeEventListener('pointerenter', enter)
+      page.removeEventListener('pointermove', enter)
+      page.removeEventListener('pointerleave', leave)
+    }
+  }, [])
+
   const onPointerDown = (event) => {
     if (event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)

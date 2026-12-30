@@ -1,10 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import { isWaylandSession } from '../main/linuxSession'
 
 // Custom APIs for renderer
 const api = {
   exportFinalTranscript: (data) => ipcRenderer.invoke('export-final-transcript', data),
   isMac: process.platform === 'darwin',
+  isLinux: process.platform === 'linux',
+  isWayland: isWaylandSession(process),
   onTranscription: (callback) =>
     ipcRenderer.on('on-transcription', (_event, value) => callback(value)),
   onTranscriptionPartial: (callback) =>
@@ -35,6 +38,7 @@ const api = {
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
   getShortcuts: () => ipcRenderer.invoke('shortcuts:get'),
   setShortcut: (id, accelerator) => ipcRenderer.invoke('shortcuts:set', { id, accelerator }),
+  getShortcutsKeeper: () => ipcRenderer.invoke('shortcuts:keeper'),
   suspendShortcuts: (suspended) => ipcRenderer.send('shortcuts:suspend', suspended),
   checkServices: (options) => ipcRenderer.invoke('check-services', options),
   onServiceHealth: (callback) => {
@@ -55,6 +59,7 @@ const api = {
   retryLastMeetingQuestion: () => ipcRenderer.send('retry-last-meeting-question'),
   setKnowledgeSourceFilter: (source) => ipcRenderer.send('set-knowledge-source-filter', source),
   setView: (view) => ipcRenderer.invoke('set-view', view),
+  setHubHover: (hovered) => ipcRenderer.send('hub-hover', hovered),
   pressHub: () => ipcRenderer.send('hub-press'),
   startHubDrag: () => ipcRenderer.send('hub-drag-start'),
   moveHubDrag: () => ipcRenderer.send('hub-drag-move'),
@@ -72,6 +77,7 @@ const api = {
   setPartnerPaused: (paused) => ipcRenderer.send('partner-pause', paused),
   setPartnerContext: (context) => ipcRenderer.send('partner-context', context),
   setPartnerDisplay: (displayId) => ipcRenderer.send('partner-display', displayId),
+  chooseSharedScreen: () => ipcRenderer.send('partner-choose-screen'),
   getDisplays: () => ipcRenderer.invoke('displays:list'),
   onDisplaysChanged: (callback) => {
     const listener = (_event, displays) => callback(displays)

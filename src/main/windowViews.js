@@ -36,6 +36,10 @@ let seenInside = false
 let outsideSince = 0
 let waitForLeave = false
 let dragOffset = null
+// On Linux the pointer's position is only known over the app's own windows, so it seems to stay
+// where it left them; there the page says whether the pointer is over it.
+const usesPageHover = process.platform === 'linux'
+let isPageHovered = false
 let hoverTimer = null
 let resizeTimer = null
 const savedBounds = {}
@@ -91,8 +95,12 @@ function closeHub({ immediate = false } = {}) {
 // while another app has the focus or while the window is changing size.
 function checkHover() {
   if (view !== 'hub' || dragOffset || !window || window.isDestroyed() || !window.isVisible()) return
-  const pointer = screen.getCursorScreenPoint()
-  const inside = contains(isOpen ? openBounds(button, placement) : closedBounds(button), pointer)
+  const inside = usesPageHover
+    ? isPageHovered
+    : contains(
+        isOpen ? openBounds(button, placement) : closedBounds(button),
+        screen.getCursorScreenPoint()
+      )
   if (!inside) waitForLeave = false
   if (!isOpen) {
     if (inside && !waitForLeave) openHub()
@@ -164,9 +172,18 @@ export function attachWindowViews(browserWindow, onChange) {
     onChange?.(target)
     return target
   })
-  for (const channel of ['hub-press', 'hub-drag-start', 'hub-drag-move', 'hub-drag-end']) {
+  for (const channel of [
+    'hub-hover',
+    'hub-press',
+    'hub-drag-start',
+    'hub-drag-move',
+    'hub-drag-end'
+  ]) {
     ipcMain.removeAllListeners(channel)
   }
+  ipcMain.on('hub-hover', (_event, hovered) => {
+    isPageHovered = hovered === true
+  })
   // Hovering already opens the hub; the press serves the keyboard and systems that do not
   // report the pointer position.
   ipcMain.on('hub-press', () => {

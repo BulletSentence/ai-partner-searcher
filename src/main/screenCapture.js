@@ -1,29 +1,12 @@
 import { desktopCapturer, nativeImage, screen, systemPreferences } from 'electron'
 import Tesseract from 'tesseract.js'
-import { pickDisplay } from './displays'
+import { matchDisplay, pickDisplay } from './displays'
 
 const PARTNER_MAX_WIDTH = 1920
 const SIGNATURE_WIDTH = 64
 const SIGNATURE_HEIGHT = 36
 
-/**
- * Takes a picture of the chosen screen, or of the one where the app's window is, for the partner
- * mode. It stays in memory only. With the privacy mode on, the picture shows what is behind the app's window; with it
- * off, the window is blacked out, so its answers are never read back.
- * @returns {Promise<{image: {mimeType: string, data: string}, signature: number[]}>}
- */
-export async function captureScreenForPartner(window, displayId) {
-  if (
-    process.platform === 'darwin' &&
-    ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))
-  ) {
-    throw new Error(
-      'Sem permissão para ver a tela. Libere o DataWatch em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e reabra o app.'
-    )
-  }
-  const windowBounds = window.getBounds()
-  const displays = screen.getAllDisplays()
-  const display = pickDisplay(displays, displayId, screen.getDisplayMatching(windowBounds))
+async function captureDisplay(display, displays) {
   const width = Math.min(PARTNER_MAX_WIDTH, Math.round(display.size.width * display.scaleFactor))
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
@@ -34,25 +17,54 @@ export async function captureScreenForPartner(window, displayId) {
     sources.find(({ display_id: id }) => id === String(display.id)) ||
     (displays.length === 1 ? sources[0] : null)
   if (!source || source.thumbnail.isEmpty()) throw new Error('Não foi possível ver a tela.')
+  return source.thumbnail
+}
 
-  const size = source.thumbnail.getSize()
-  const pixels = source.thumbnail.toBitmap()
-  const scaleX = size.width / display.bounds.width
-  const scaleY = size.height / display.bounds.height
+/**
+ * Takes a picture of the chosen screen, or of the one where the app's window is, for the partner
+ * mode. It stays in memory only. With the privacy mode on, the picture shows what is behind the app's window; with it
+ * off, the window is blacked out, so its answers are never read back.
+ * With a `stream` (Wayland), the screen is the one the owner picked in the desktop's own window.
+ * @returns {Promise<{image: {mimeType: string, data: string}, signature: number[]}>}
+ */
+export async function captureScreenForPartner(window, displayId, { stream, forced } = {}) {
+  if (
+    process.platform === 'darwin' &&
+    ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))
+  ) {
+    throw new Error(
+      'Sem permissão para ver a tela. Libere o DataWatch em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e reabra o app.'
+    )
+  }
+  const windowBounds = window.getBounds()
+  const displays = screen.getAllDisplays()
+  const windowDisplay = screen.getDisplayMatching(windowBounds)
+  const chosenDisplay = pickDisplay(displays, displayId, windowDisplay)
+  const screenshot = stream
+    ? await stream.grab(PARTNER_MAX_WIDTH, { forced })
+    : await captureDisplay(chosenDisplay, displays)
+  const size = screenshot.getSize()
+  const display = stream ? matchDisplay(displays, size, windowDisplay) : chosenDisplay
+
+  const pixels = screenshot.toBitmap()
+  // A picture of a single window, or of no known monitor, has no place to black out.
+  const bounds = display?.bounds || { x: 0, y: 0, ...size }
+  const scaleX = size.width / bounds.width
+  const scaleY = size.height / bounds.height
   const area = {
-    left: Math.max(0, Math.floor((windowBounds.x - display.bounds.x) * scaleX)),
-    top: Math.max(0, Math.floor((windowBounds.y - display.bounds.y) * scaleY)),
+    left: Math.max(0, Math.floor((windowBounds.x - bounds.x) * scaleX)),
+    top: Math.max(0, Math.floor((windowBounds.y - bounds.y) * scaleY)),
     right: Math.min(
       size.width,
-      Math.ceil((windowBounds.x + windowBounds.width - display.bounds.x) * scaleX)
+      Math.ceil((windowBounds.x + windowBounds.width - bounds.x) * scaleX)
     ),
     bottom: Math.min(
       size.height,
-      Math.ceil((windowBounds.y + windowBounds.height - display.bounds.y) * scaleY)
+      Math.ceil((windowBounds.y + windowBounds.height - bounds.y) * scaleY)
     )
   }
   const isWindowInPicture =
-    window.isVisible() && !window.isMinimized() && !window.isContentProtected()
+    display && window.isVisible() && !window.isMinimized() && !window.isContentProtected()
   if (isWindowInPicture && area.right > area.left) {
     for (let y = area.top; y < area.bottom; y += 1) {
       const row = y * size.width * 4
@@ -85,10 +97,18 @@ export async function captureScreenForPartner(window, displayId) {
 
 /**
  * Captures the primary screen and extracts text using Tesseract.js OCR.
+ * @param {function(): Promise<{mimeType: string, data: string}>} [takePicture] Used instead on Linux,
+ *   where the app's own window is always in the picture and has to be blacked out first.
  * @returns {Promise<string>} The extracted text string.
  */
-export async function captureScreenAndExtractText() {
+export async function captureScreenAndExtractText(takePicture) {
   try {
+    if (takePicture) {
+      const { mimeType, data } = await takePicture()
+      const result = await Tesseract.recognize(`data:${mimeType};base64,${data}`, 'eng')
+      return result.data.text?.trim() || ''
+    }
+
     // 1. Fetch screen sources with 1920x1080 resolution
     const sources = await desktopCapturer.getSources({
       types: ['screen'],

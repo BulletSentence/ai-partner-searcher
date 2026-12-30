@@ -1,26 +1,24 @@
 # DataWatch Installation Guide
 
-Follow these steps to set up **DataWatch** on a fresh Linux/Ubuntu machine.
+Follow these steps to set up **DataWatch** on a fresh Linux machine (Fedora, Ubuntu, Debian and similar).
 
 ---
 
 ### 📦 Phase 1: System Dependencies
 
-Install the required C++ graphical, audio tools, and system loopback utilities using your package manager:
+**Fedora**
 
 ```bash
-sudo apt-get update && sudo apt-get install -y \
-  libnss3 \
-  libatk-bridge2.0-0 \
-  libx11-xcb1 \
-  libdrm2 \
-  libgbm1 \
-  libasound2 \
-  libxshmfence1 \
-  pulseaudio-utils \
-  pipewire-utils \
-  sox
+sudo dnf install -y git cmake gcc-c++ pulseaudio-utils
 ```
+
+**Ubuntu / Debian**
+
+```bash
+sudo apt-get update && sudo apt-get install -y git cmake build-essential pulseaudio-utils
+```
+
+`pulseaudio-utils` has the `parec` and `pactl` commands that record the meeting; it also works with PipeWire, the default on both systems. Install `ffmpeg` as well to save the recordings as `audio.m4a`; without it they stay as WAV. On Fedora, `ffmpeg-free`, from the standard repositories, is enough.
 
 ---
 
@@ -86,3 +84,30 @@ npm install
 # Start the dev build & launch the Electron application
 npm run dev
 ```
+
+---
+
+### 📦 Phase 7: Installing It as an App
+
+Build the packages on a machine with the same architecture as the one that will run them, after Phase 4: the Whisper adapter goes inside them.
+
+```bash
+# Fedora only: tools the packager needs
+sudo dnf install -y rpm-build libxcrypt-compat
+# Ubuntu / Debian only
+sudo apt-get install -y rpm
+
+npm run build:linux
+```
+
+Install the one for your system, from `dist/`:
+
+```bash
+sudo dnf install ./dist/datawatch-*.rpm      # Fedora
+sudo apt-get install ./dist/datawatch_*.deb  # Ubuntu / Debian
+```
+
+The AppImage runs without installing and needs FUSE 2 (`fuse-libs` on Fedora, `libfuse2` or `libfuse2t64` on Ubuntu). Prefer the `.rpm` or `.deb`: on Wayland, the desktop only keeps shortcuts for installed apps.
+
+> [!IMPORTANT]
+> On Linux the DataWatch window **is visible** in screen sharing and screenshots. See the Linux section of the [README](README.md#linux) for this and for how shortcuts and screen permission work on Wayland.

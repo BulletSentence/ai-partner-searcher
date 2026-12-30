@@ -48,10 +48,50 @@ dmg:
 linux:
   target:
     - AppImage
-    - snap
     - deb
-  maintainer: electronjs.org
+    - rpm
+  maintainer: DataWatch
   category: Utility
+  # The .desktop file is named after the app's id: Wayland desktops use it to know which app asks
+  # for the shortcuts and for the screen.
+  syncDesktopName: true
+  # Wayland has no way to place the floating button or keep it on top; XWayland does. The app
+  # relaunches itself with this when it is started another way (see linuxStart.js).
+  executableArgs:
+    - --ozone-platform=x11
+# The lists replace the ones electron-builder would use, so they repeat them. Added: parec, which
+# records the meeting, the keyring for the API keys and Whisper's OpenMP library.
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - pulseaudio-utils
+    - libgomp1
+  recommends:
+    - ffmpeg
+    - libappindicator3-1
+rpm:
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+    - (libsecret or libsecret-1-0)
+    - pulseaudio-utils
+    - (libgomp or libgomp1)
+  fpm:
+    - '--rpm-tag=Recommends: /usr/bin/ffmpeg'
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false

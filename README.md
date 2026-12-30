@@ -37,11 +37,10 @@ A falta de créditos só aparece quando uma pergunta é feita: a verificação d
 
 - Transcrição local em tempo real com Whisper.cpp, em português brasileiro ou inglês, cortada nas pausas da fala e com o vocabulário da reunião informado ao modelo.
 - Gravação do áudio e da transcrição de cada reunião em uma pasta própria dentro de `meetings/`.
-- No macOS, captura simultânea do áudio do sistema (cliente) e do microfone (você), com a identificação de quem falou.
+- No macOS e no Linux, captura simultânea do áudio do sistema (cliente) e do microfone (você), com a identificação de quem falou.
 - Resposta automática apenas para perguntas do cliente; a sua fala é transcrita e gravada, mas não dispara respostas.
-- Captura de áudio do sistema ou microfone em Linux com PulseAudio/PipeWire.
 - Janela transparente, sem moldura e sempre no topo para acompanhar a reunião, com tema escuro ou claro e opacidade do fundo ajustável.
-- Modo privacidade, ligado sempre que o app abre, desde o botão flutuante: nenhuma tela do app aparece em prints nem no compartilhamento de tela, incluindo listas e dicas. As janelas do sistema para escolher pastas e o ícone na barra de menus não são cobertos.
+- Modo privacidade, ligado sempre que o app abre, desde o botão flutuante: nenhuma tela do app aparece em prints nem no compartilhamento de tela, incluindo listas e dicas. As janelas do sistema para escolher pastas e o ícone na barra de menus não são cobertos. **No Linux isso não existe**: a janela aparece para quem vê a sua tela.
 - Campo de contexto da reunião, caminhos de projetos e caminho do vault Obsidian.
 - Índice local rápido para Markdown, texto, JSON, YAML e arquivos de código, com o vault indexado primeiro e uma cota própria para cada pasta.
 - Busca de trechos relevantes: somente os trechos selecionados acompanham a pergunta enviada à IA.
@@ -76,7 +75,7 @@ Para gravar as reuniões em outro lugar (por exemplo, dentro do vault), defina `
 
 ### Whisper.cpp: binário e modelos de voz
 
-O app usa o Whisper.cpp localmente. Baixe o código-fonte do motor e compile o adaptador de streaming uma vez. São necessários `git`, CMake e um compilador C++ (no Linux: `build-essential`; no macOS: `xcode-select --install`).
+O app usa o Whisper.cpp localmente. Baixe o código-fonte do motor e compile o adaptador de streaming uma vez. São necessários `git`, CMake e um compilador C++ (no Fedora: `cmake gcc-c++`; no Ubuntu/Debian: `cmake build-essential`; no macOS: `xcode-select --install`).
 
 ```bash
 npm run whisper:build
@@ -106,6 +105,17 @@ O mesmo comando `npm run whisper:build` baixa o detector de voz Silero (menos de
 - Se o `npm run dev` falhar com `Cannot read properties of undefined (reading 'isPackaged')`, o terminal herdou `ELECTRON_RUN_AS_NODE` (acontece no terminal do VS Code): rode `env -u ELECTRON_RUN_AS_NODE npm run dev`.
 - O `ffmpeg` (`brew install ffmpeg`) é usado para gerar o `audio.m4a`; sem ele a gravação fica em WAV.
 
+### Linux
+
+O passo a passo, com os pacotes do Fedora e do Ubuntu/Debian, está em [INSTALLATION.md](INSTALLATION.md). O que muda em relação ao macOS:
+
+- **A janela aparece no compartilhamento de tela e em prints.** O Linux não oferece como escondê-la; por isso o app mostra o aviso **Visível** no lugar do switch de privacidade. Compartilhe só uma janela ou outro monitor. Nos prints que o próprio app tira, a área dele vai preta: deixe-o fora do texto que quer enviar.
+- **Tela, no Wayland** (padrão no Fedora e no Ubuntu): no primeiro print, o sistema pergunta qual tela liberar, e a escolha vale até sair do modo parceiro. Enquanto isso, aparece o sinal de tela compartilhada. Encerrar o compartilhamento por ele pausa o parceiro.
+- **Atalhos, no Wayland**: o sistema pede para confirmá-los uma vez e passa a guardá-los. Depois, as teclas são trocadas nas configurações dele (no GNOME, em Aplicativos › DataWatch).
+- **Ambientes sem esse recurso**: crie atalhos no próprio ambiente com os comandos `datawatch --capture` (tirar print), `--collect` (juntar print), `--toggle` (ocultar ou mostrar) e `--focus` (interagir).
+- **Ícone na bandeja**: o GNOME não mostra ícones de bandeja sem uma extensão. Para trazer de volta a janela oculta, use o atalho ou abra o app de novo.
+- No Wayland, o app roda pelo XWayland, que já vem no Fedora e no Ubuntu.
+
 Para usar geração local, baixe um modelo no Ollama e ative-o em **Configurações**:
 
 ```bash
@@ -131,12 +141,12 @@ As perguntas vão sem ferramentas, sem as suas configurações do Claude Code e 
 
 O modelo escolhido em **Modelo do agente** responde primeiro. Se ele falhar ou demorar mais de 15 segundos (45 no Ollama, que pode estar carregando o modelo), o app tenta os outros provedores configurados, na ordem OpenAI, Claude, assinatura do Claude, Gemini e Ollama.
 
-**Segurança das chaves:** as chaves, os modelos escolhidos e o endereço do Ollama ficam num único arquivo (`ai-providers.bin`, na pasta de dados do app), criptografado com o chaveiro do sistema (Keychain no macOS, DPAPI no Windows, libsecret no Linux) pelo `safeStorage` do Electron. A chave é lida só no processo principal, no momento de chamar o provedor: a tela recebe apenas uma versão mascarada (`sk-…a1b2`). Sem criptografia disponível no sistema, o app recusa salvar a chave. As variáveis `OPENAI_API_KEY`, `GEMINI_API_KEY` e `ANTHROPIC_API_KEY` não são mais lidas.
+**Segurança das chaves:** as chaves, os modelos escolhidos e o endereço do Ollama ficam num único arquivo (`ai-providers.bin`, na pasta de dados do app), criptografado com o chaveiro do sistema (Keychain no macOS, DPAPI no Windows, GNOME Keyring ou KWallet no Linux) pelo `safeStorage` do Electron. A chave é lida só no processo principal, no momento de chamar o provedor: a tela recebe apenas uma versão mascarada (`sk-…a1b2`). Sem criptografia disponível no sistema, o app recusa salvar a chave. As variáveis `OPENAI_API_KEY`, `GEMINI_API_KEY` e `ANTHROPIC_API_KEY` não são mais lidas.
 
 ## Aparência e privacidade da janela
 
 - Em **Configurações > Aparência** escolha o tema **Escuro** ou **Claro** e a opacidade do fundo durante a reunião (30% a 100%). Só o fundo fica transparente; o texto continua opaco. A tela de configuração fica sempre um pouco mais opaca que a da reunião.
-- O switch **Privacidade**, na barra de cima, esconde a janela de prints e do compartilhamento de tela. Ele começa ligado sempre que o app abre; desligar vale só até fechar o app.
+- O switch **Privacidade**, na barra de cima, esconde a janela de prints e do compartilhamento de tela. Ele começa ligado sempre que o app abre; desligar vale só até fechar o app. No Linux ele não existe (veja [Linux](#linux)).
 
 ## Uso
 
@@ -148,7 +158,7 @@ npm run dev
 2. Escolha o idioma e o modelo do agente (na primeira vez, cadastre uma chave em **Configurações**).
 3. Clique em **Iniciar reunião**. As fontes locais são indexadas antes da captura começar.
 4. Acompanhe a transcrição e a resposta sugerida; a interface lista os arquivos usados como base quando houver correspondência local.
-5. Use o botão **Perguntar** para que a sua própria fala no microfone seja respondida pelo copiloto (no Linux e no Windows ele alterna a origem do áudio) e o atalho de tirar print para OCR.
+5. Use o botão **Perguntar** para que a sua própria fala no microfone seja respondida pelo copiloto (no Windows ele alterna a origem do áudio) e o atalho de tirar print para OCR.
 6. Encerre a reunião para fechar a gravação.
 
 ## Histórico de reuniões
@@ -163,7 +173,7 @@ As reuniões gravadas aparecem em cartões no fim da tela inicial, quebrando lin
 Cada reunião gera uma pasta `<data>_<hora>_<contexto>/` dentro da pasta de reuniões:
 
 - rodando com `npm run dev`: `meetings/`, na pasta do projeto;
-- no app instalado: `~/Documents/DataWatch/meetings` (os logs ficam em `~/Library/Logs/DataWatch` no macOS);
+- no app instalado: `~/Documents/DataWatch/meetings` (os logs ficam em `~/Library/Logs/DataWatch` no macOS e em `~/.config/DataWatch/logs` no Linux);
 - em qualquer caso, `MEETINGS_DIR` no `.env` escolhe outra pasta.
 
 | Arquivo                | Conteúdo                                                                                          |
@@ -187,14 +197,15 @@ O áudio e o `transcricao.jsonl` são gravados durante a reunião; se o app fech
 
 ## Comandos
 
-| Comando                 | Descrição                                |
-| ----------------------- | ---------------------------------------- |
-| `npm run dev`           | Inicia o app em desenvolvimento.         |
-| `npm test`              | Executa os testes automatizados.         |
-| `npm run lint`          | Executa o ESLint.                        |
-| `npm run build`         | Gera os arquivos de produção.            |
-| `npm run whisper:build` | Baixa e compila o adaptador Whisper.cpp. |
-| `npm run whisper:model` | Baixa o modelo `large-v3-turbo`.         |
+| Comando                 | Descrição                                              |
+| ----------------------- | ------------------------------------------------------ |
+| `npm run dev`           | Inicia o app em desenvolvimento.                       |
+| `npm test`              | Executa os testes automatizados.                       |
+| `npm run lint`          | Executa o ESLint.                                      |
+| `npm run build`         | Gera os arquivos de produção.                          |
+| `npm run whisper:build` | Baixa e compila o adaptador Whisper.cpp.               |
+| `npm run whisper:model` | Baixa o modelo `large-v3-turbo`.                       |
+| `npm run build:linux`   | Gera os pacotes `.rpm`, `.deb` e AppImage, em `dist/`. |
 
 ## Privacidade
 

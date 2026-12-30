@@ -1,3 +1,5 @@
+// First, because it may end this process in favour of another one.
+import { isMainInstance, onSecondLaunch } from './linuxStart'
 import {
   app,
   shell,
@@ -48,6 +50,10 @@ import { attachWindowViews, initialHubBounds, isHubView } from './windowViews'
 import { createShortcuts } from './shortcuts'
 import { createFocusKeeper } from './windowFocus'
 import { createClickThrough } from './clickThrough'
+import { isWaylandSession } from './linuxSession'
+import { createLinuxWindow } from './linuxWindow'
+import { createScreenStream } from './screenStream'
+import { bindPortalShortcuts, openSessionBus } from './shortcutsPortal'
 import { createMenuBarIcon } from './menuBar'
 import { WINDOW_DISPLAY, describeDisplays } from './displays'
 import { createPartnerSession, partnerInstructions } from './partnerSession'
@@ -103,6 +109,14 @@ import {
 import defaultGrammar from '../../meeting-grammar.json'
 
 let mainWindow = null
+
+const isLinux = process.platform === 'linux'
+const isWayland = isWaylandSession(process)
+// The same id as the installed .desktop file, which is how the desktop recognises the app.
+const LINUX_APP_ID = 'com.datawatch.app'
+let linuxWindow = null
+// Prints on Wayland; the other systems let the app take one at any time.
+const screenStream = isWayland ? createScreenStream(() => mainWindow) : null
 
 /**
  * The app was called "ai-assistant" before DataWatch, and its data folder follows the name. Saved
@@ -179,7 +193,7 @@ let autoAnswerEnabled = true
 // Session state variables
 let currentMeetingData = null
 let harnessSearchConfig = null
-let audioCaptureProcess = null
+let audioCaptures = []
 let answerRequestId = 0
 let activeAnswerController = null
 let lastMeetingQuestion = ''
@@ -406,7 +420,15 @@ async function captureFromShortcut() {
   console.log('[OCR] Screen Capture and OCR starting...')
   const startTime = Date.now()
 
-  const extractedText = await captureScreenAndExtractText()
+  const extractedText = await captureScreenAndExtractText(
+    isLinux &&
+      (async () => {
+        const options = { stream: screenStream, forced: true }
+        return (await captureScreenForPartner(mainWindow, WINDOW_DISPLAY, options)).image
+      })
+  )
+  // One print is all a meeting needs: the screen does not stay shared.
+  screenStream?.stop()
 
   const latency = Date.now() - startTime
   console.log(`[OCR] Screen Capture and OCR completed in ${latency}ms`)
@@ -422,7 +444,7 @@ async function captureFromShortcut() {
 
 /** A window hidden with the keyboard would keep it from the program in use. */
 function hideWindow() {
-  if (mainWindow.isFocused()) windowFocus.release()
+  if (windowFocus.isFocused()) windowFocus.release()
   mainWindow.hide()
 }
 
@@ -434,10 +456,20 @@ function toggleWindow() {
   else mainWindow.showInactive()
 }
 
-const windowFocus = createFocusKeeper(() => mainWindow)
+const windowFocus = createFocusKeeper(
+  () => mainWindow,
+  () => linuxWindow
+)
 const clickThrough = createClickThrough({
   getWindow: () => mainWindow,
-  getPointer: () => screen.getCursorScreenPoint()
+  getPointer: () => screen.getCursorScreenPoint(),
+  isFocused: () => windowFocus.isFocused(),
+  setClickHeight: isLinux
+    ? (height) => {
+        const { scaleFactor } = screen.getDisplayMatching(mainWindow.getBounds())
+        linuxWindow?.setClickHeight(height === null ? null : Math.round(height * scaleFactor))
+      }
+    : null
 })
 
 // The meeting's top bar (.hud-topbar) keeps taking clicks while the rest lets them through.
@@ -467,7 +499,7 @@ function onWindowFocusChange(focused) {
 
 ipcMain.on('set-click-strip', (_event, height) => {
   clickThrough.setStrip(height)
-  sendToWindow('window-focus', Boolean(mainWindow?.isFocused()))
+  sendToWindow('window-focus', windowFocus.isFocused())
 })
 
 ipcMain.on('focus:hold', () => windowFocus.hold())
@@ -475,25 +507,66 @@ ipcMain.on('focus:release', () => windowFocus.release())
 // The page may only use the clipboard while it has the focus, which it normally does not.
 ipcMain.handle('copy-text', (_event, text) => clipboard.writeText(String(text ?? '')))
 
+const shortcutActions = {
+  capture: () => captureFromShortcut(),
+  collect: () => partnerSession?.collect(),
+  toggle: () => toggleWindow(),
+  focus: () => {
+    if (!windowFocus.toggle()) return
+    if (currentMeetingData && !isHubView()) {
+      isMeetingOpenedByShortcut = true
+      setMeetingInteractive(true)
+    }
+    mainWindow.webContents.send('focus-taken')
+  }
+}
 const shortcuts = createShortcuts({
   registry: globalShortcut,
-  actions: {
-    capture: () => captureFromShortcut(),
-    collect: () => partnerSession?.collect(),
-    toggle: () => toggleWindow(),
-    focus: () => {
-      if (!windowFocus.toggle()) return
-      if (currentMeetingData && !isHubView()) {
-        isMeetingOpenedByShortcut = true
-        setMeetingInteractive(true)
-      }
-      mainWindow.webContents.send('focus-taken')
-    }
-  },
+  actions: shortcutActions,
   isMac: process.platform === 'darwin'
 })
+// On Wayland, the shortcuts the desktop keeps for the app; null where it does not offer that.
+let portalShortcuts = null
 
-ipcMain.handle('shortcuts:get', () => shortcuts.get())
+async function loadShortcuts(settings) {
+  const saved = {
+    capture: settings.shortcutCapture,
+    collect: settings.shortcutCollect,
+    toggle: settings.shortcutToggle,
+    focus: settings.shortcutFocus
+  }
+  if (isWayland) {
+    let bus = null
+    try {
+      bus = await openSessionBus()
+      portalShortcuts = await bindPortalShortcuts({
+        bus,
+        appId: LINUX_APP_ID,
+        saved,
+        actions: shortcutActions
+      })
+      return
+    } catch (error) {
+      bus?.close()
+      console.warn(`[Shortcuts] The desktop did not take them: ${error.message}`)
+      logRuntimeEvent('shortcuts_portal_unavailable', { message: error.message })
+    }
+  }
+  shortcuts.load(saved)
+}
+
+onSecondLaunch((command) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (command) shortcutActions[command]?.()
+  else if (!mainWindow.isVisible()) mainWindow.showInactive()
+})
+
+ipcMain.handle('shortcuts:get', () => (portalShortcuts || shortcuts).get())
+/** Who keeps the keys: the app, the desktop, or nobody ('limited', Wayland without the portal). */
+ipcMain.handle('shortcuts:keeper', () => {
+  if (portalShortcuts) return 'system'
+  return isWayland ? 'limited' : 'app'
+})
 ipcMain.handle('shortcuts:set', (_event, { id, accelerator } = {}) => {
   const error = shortcuts.set(id, accelerator)
   return { error, shortcuts: shortcuts.get() }
@@ -514,8 +587,9 @@ function createWindow() {
     alwaysOnTop: true,
     skipTaskbar: true,
     // Clicks work without taking the focus from the program in use; see windowFocus.js. On the Mac
-    // only a panel can also take the keyboard without bringing the whole app to the front.
-    focusable: false,
+    // only a panel can also take the keyboard without bringing the whole app to the front. On
+    // Linux the choice made here would be final; linuxWindow.js refuses the keyboard instead.
+    focusable: isLinux,
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     resizable: false,
     icon,
@@ -526,8 +600,18 @@ function createWindow() {
   })
 
   mainWindow.setContentProtection(CONTENT_PROTECTION)
-  mainWindow.on('focus', () => onWindowFocusChange(true))
-  mainWindow.on('blur', () => onWindowFocusChange(false))
+  if (!isLinux) {
+    mainWindow.on('focus', () => onWindowFocusChange(true))
+    mainWindow.on('blur', () => onWindowFocusChange(false))
+  }
+  let isReady = Promise.resolve()
+  if (isLinux) {
+    linuxWindow = createLinuxWindow(mainWindow, { onActiveChange: onWindowFocusChange })
+    // Hiding a window makes Linux forget this.
+    mainWindow.on('show', () => mainWindow.setVisibleOnAllWorkspaces(true))
+    isReady = linuxWindow.setAcceptsFocus(false)
+    screenStream?.attach(session.defaultSession)
+  }
   attachWindowViews(mainWindow, (view) => {
     if (view !== 'partner') stopPartner()
     // The floating button takes clicks, and so does a meeting brought back from it.
@@ -556,8 +640,10 @@ function createWindow() {
     )
   }
 
-  mainWindow.on('ready-to-show', () => {
-    if (mainWindow) mainWindow.showInactive()
+  mainWindow.on('ready-to-show', async () => {
+    // Shown before it refuses the keyboard, it would take it from the program in use.
+    await isReady
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.showInactive()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -724,35 +810,47 @@ function switchAudioSource(source) {
     return
   }
 
-  if (audioCaptureProcess) {
-    try {
-      audioCaptureProcess.kill()
-    } catch (e) {
-      console.error('[Main] Error killing audio process on switch:', e.message)
-    }
-    audioCaptureProcess = null
+  // Linux also records both sides for the whole meeting, each with its own process.
+  if (isLinux) {
+    if (!currentMeetingData || audioCaptures.length) return
+    audioCaptures = [
+      startAudioCapture(
+        (chunk) => handleCapturedAudio(chunk, CHANNEL_OTHERS),
+        'system',
+        currentAudioOutputDevice
+      ),
+      startAudioCapture((chunk) => handleCapturedAudio(chunk, CHANNEL_ME), 'mic')
+    ]
+    return
   }
 
+  stopAudioCaptures()
   if (currentMeetingData) {
-    audioCaptureProcess = startAudioCapture(
-      (chunk) => handleCapturedAudio(chunk),
-      currentAudioSource,
-      currentAudioOutputDevice
-    )
+    audioCaptures = [
+      startAudioCapture(
+        (chunk) => handleCapturedAudio(chunk),
+        currentAudioSource,
+        currentAudioOutputDevice
+      )
+    ]
   }
+}
+
+function stopAudioCaptures() {
+  for (const capture of audioCaptures) {
+    try {
+      capture.kill()
+    } catch (error) {
+      console.error('[Main] Error stopping audio capture:', error.message)
+    }
+  }
+  audioCaptures = []
 }
 
 async function finishMeetingSession() {
   activeAnswerController?.abort()
   activeAnswerController = null
-  if (audioCaptureProcess) {
-    try {
-      audioCaptureProcess.kill()
-    } catch (e) {
-      console.error('[Main] Error stopping audio capture:', e.message)
-    }
-    audioCaptureProcess = null
-  }
+  stopAudioCaptures()
   if (process.platform === 'darwin') sendToWindow('stop-native-audio-capture')
 
   // Whisper finishes the sentence that was being spoken before the transcript is written.
@@ -795,6 +893,7 @@ function handleStopSession() {
 }
 
 function stopPartner() {
+  if (partnerSession) screenStream?.stop()
   partnerSession?.stop()
   partnerSession = null
   partnerKnowledge?.dispose()
@@ -819,7 +918,8 @@ ipcMain.on('partner-start', (_event, { intervalSeconds, displayId, language, con
   knowledge.configure(context)
   const session = createPartnerSession({
     intervalSeconds,
-    capture: () => captureScreenForPartner(mainWindow, partnerDisplayId),
+    capture: ({ forced }) =>
+      captureScreenForPartner(mainWindow, partnerDisplayId, { stream: screenStream, forced }),
     answer: (request) =>
       knowledge.answer(request, { ask: answerFromScreen, system: partnerInstructions(language) }),
     emit: (event) => {
@@ -839,6 +939,10 @@ ipcMain.on('partner-clear-collected', () => partnerSession?.clearCollected())
 ipcMain.on('partner-pause', (_event, paused) => partnerSession?.setPaused(paused === true))
 ipcMain.on('partner-display', (_event, displayId) => {
   partnerDisplayId = displayId
+})
+ipcMain.on('partner-choose-screen', () => {
+  screenStream?.forget()
+  partnerSession?.lookNow()
 })
 ipcMain.handle('displays:list', () => describeDisplays(screen.getAllDisplays()))
 ipcMain.on('partner-interval', (_event, seconds) => partnerSession?.setInterval(seconds))
@@ -1038,12 +1142,17 @@ ipcMain.handle('select-folders', async (_event, { multiple = false, limit = 2, t
   // The system's window needs the keyboard and the app in front; afterwards both are given back.
   windowFocus.hold()
   if (process.platform === 'darwin') app.focus({ steal: true })
-  const result = await dialog.showOpenDialog(mainWindow, {
+  const options = {
     title:
       title ||
       (multiple ? `Selecione até ${limit} pastas de projeto` : 'Selecione a pasta do Obsidian'),
     properties: ['openDirectory', ...(multiple ? ['multiSelections'] : [])]
-  })
+  }
+  // GNOME centres the picker on the window it belongs to, and from the corner of the screen its
+  // buttons end up outside.
+  const result = await (isLinux
+    ? dialog.showOpenDialog(options)
+    : dialog.showOpenDialog(mainWindow, options))
   windowFocus.release()
   if (process.platform === 'darwin') {
     app.hide()
@@ -1201,6 +1310,7 @@ ipcMain.handle('save-meeting-settings', async (_event, settings) => {
 
 // App Lifecycle
 app.whenReady().then(() => {
+  if (!isMainInstance) return
   electronApp.setAppUserModelId('com.datawatch.app')
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(dockIcon)
   migrateLegacySettings()
@@ -1232,12 +1342,7 @@ app.whenReady().then(() => {
   })
   getMeetingSettings().then((settings) => {
     windowFocus.setEnabled(settings.keepOtherAppFocused !== false)
-    shortcuts.load({
-      capture: settings.shortcutCapture,
-      collect: settings.shortcutCollect,
-      toggle: settings.shortcutToggle,
-      focus: settings.shortcutFocus
-    })
+    return loadShortcuts(settings)
   })
 
   app.on('activate', function () {

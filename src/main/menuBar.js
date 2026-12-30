@@ -23,6 +23,18 @@ function trayImage() {
 export function createMenuBarIcon({ isWindowVisible, onToggle, onQuit }) {
   tray = new Tray(trayImage())
   tray.setToolTip('DataWatch')
+  if (process.platform === 'linux') {
+    // Linux trays show the menu by themselves and cannot be asked to open one, so it is a fixed one.
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Ocultar ou mostrar o DataWatch', click: onToggle },
+        { type: 'separator' },
+        { label: 'Sair', click: onQuit }
+      ])
+    )
+    tray.on('click', onToggle)
+    return
+  }
   const openMenu = () =>
     tray.popUpContextMenu(
       Menu.buildFromTemplate([

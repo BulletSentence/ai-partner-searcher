@@ -31,3 +31,22 @@ test('clicks go through the window, except on its strip or while it has the keyb
   clicks.setStrip(null)
   assert.equal(state.ignores, false)
 })
+
+test('on Linux the strip is handed over once per change, without following the pointer', () => {
+  const heights = []
+  let focused = false
+  const clicks = createClickThrough({
+    getWindow: () => ({ isDestroyed: () => false, isVisible: () => true }),
+    getPointer: () => assert.fail('the pointer is unknown here'),
+    isFocused: () => focused,
+    setClickHeight: (height) => heights.push(height)
+  })
+  clicks.setStrip(80)
+  clicks.update()
+  focused = true
+  clicks.update()
+  focused = false
+  clicks.update()
+  clicks.setStrip(null)
+  assert.deepEqual(heights, [80, null, 80, null])
+})

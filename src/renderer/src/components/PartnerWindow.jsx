@@ -128,9 +128,27 @@ function PartnerWindow({
     }
   }, [])
 
-  // Clicks on the answers go to the program behind; what is above them keeps working. An open panel,
-  // or the button to add a provider, needs the whole window.
-  const needsWholeWindow = !letsClicksThrough || panel !== null || !providerLabel
+  // The options of an open list hang over the answers.
+  const [isListOpen, setIsListOpen] = useState(false)
+  useEffect(() => {
+    let frame = 0
+    const check = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() =>
+        setIsListOpen(document.querySelector('select:open') !== null)
+      )
+    }
+    const events = ['pointerdown', 'pointerup', 'click', 'keydown', 'keyup', 'change', 'focusout']
+    for (const name of events) document.addEventListener(name, check)
+    return () => {
+      cancelAnimationFrame(frame)
+      for (const name of events) document.removeEventListener(name, check)
+    }
+  }, [])
+
+  // Clicks on the answers go to the program behind; what is above them keeps working. An open panel
+  // or list, or the button to add a provider, needs the whole window.
+  const needsWholeWindow = !letsClicksThrough || panel !== null || isListOpen || !providerLabel
   useLayoutEffect(() => {
     if (needsWholeWindow) {
       window.api.setClickStrip(null)
@@ -232,7 +250,7 @@ function PartnerWindow({
           aria-label="Fechar o DataWatch"
           onClick={() => window.api.close()}
         >
-          ✕
+          ×
         </button>
       </div>
 
@@ -276,7 +294,16 @@ function PartnerWindow({
             ))}
           </select>
         </label>
-        {displays.length > 1 && (
+        {displays.length > 1 && window.api.isWayland && (
+          <button
+            type="button"
+            onClick={() => window.api.chooseSharedScreen()}
+            title="Escolher de novo, na janela do sistema, qual monitor aparece nos prints"
+          >
+            Trocar tela
+          </button>
+        )}
+        {displays.length > 1 && !window.api.isWayland && (
           <label title="Qual monitor aparece nos prints">
             <span className="opt-label">Tela</span>
             <select
@@ -394,6 +421,11 @@ function PartnerWindow({
                   ? 'Deixe na tela um código, um erro ou uma pergunta e clique em Tirar print.'
                   : 'Deixe na tela um código, um erro ou uma pergunta. A resposta aparece aqui.'}
                 <small>Os prints vão para {providerLabel} e não são salvos no computador.</small>
+                {window.api.isLinux && (
+                  <small>
+                    No Linux, esta janela aparece para quem vê a sua tela compartilhada.
+                  </small>
+                )}
               </>
             ) : (
               <>
