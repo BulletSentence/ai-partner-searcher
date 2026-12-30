@@ -4,7 +4,7 @@ import { acceleratorFromEvent, shortcutLabel } from '../shortcutKeys'
 const FIELDS = [
   { id: 'capture', label: 'Tirar print' },
   { id: 'toggle', label: 'Ocultar ou mostrar a janela' },
-  { id: 'focus', label: 'Digitar no DataWatch ou devolver o teclado' }
+  { id: 'focus', label: 'Interagir com a janela ou atravessar' }
 ]
 
 /** Lets the owner change the global shortcuts by pressing the new keys. */

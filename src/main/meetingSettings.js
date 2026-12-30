@@ -21,6 +21,7 @@ const allowedFields = [
   'theme',
   'backgroundOpacity',
   'partnerInterval',
+  'partnerDisplay',
   'partnerUseProjects',
   'partnerProjectPaths',
   'partnerUseObsidian',
