@@ -67,6 +67,8 @@ const api = {
   startPartner: (options) => ipcRenderer.send('partner-start', options),
   stopPartner: () => ipcRenderer.send('partner-stop'),
   lookWithPartner: (question = '') => ipcRenderer.send('partner-look', question),
+  collectPartnerPrint: () => ipcRenderer.send('partner-collect'),
+  clearPartnerPrints: () => ipcRenderer.send('partner-clear-collected'),
   setPartnerPaused: (paused) => ipcRenderer.send('partner-pause', paused),
   setPartnerContext: (context) => ipcRenderer.send('partner-context', context),
   setPartnerDisplay: (displayId) => ipcRenderer.send('partner-display', displayId),

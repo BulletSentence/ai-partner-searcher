@@ -479,6 +479,7 @@ const shortcuts = createShortcuts({
   registry: globalShortcut,
   actions: {
     capture: () => captureFromShortcut(),
+    collect: () => partnerSession?.collect(),
     toggle: () => toggleWindow(),
     focus: () => {
       if (!windowFocus.toggle()) return
@@ -833,6 +834,8 @@ ipcMain.on('partner-context', (_event, context) => partnerKnowledge?.configure(c
 ipcMain.on('partner-look', (_event, question) =>
   partnerSession?.lookNow(typeof question === 'string' ? question.trim().slice(0, 2_000) : '')
 )
+ipcMain.on('partner-collect', () => partnerSession?.collect())
+ipcMain.on('partner-clear-collected', () => partnerSession?.clearCollected())
 ipcMain.on('partner-pause', (_event, paused) => partnerSession?.setPaused(paused === true))
 ipcMain.on('partner-display', (_event, displayId) => {
   partnerDisplayId = displayId
@@ -1231,6 +1234,7 @@ app.whenReady().then(() => {
     windowFocus.setEnabled(settings.keepOtherAppFocused !== false)
     shortcuts.load({
       capture: settings.shortcutCapture,
+      collect: settings.shortcutCollect,
       toggle: settings.shortcutToggle,
       focus: settings.shortcutFocus
     })

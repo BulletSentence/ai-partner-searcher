@@ -113,11 +113,11 @@ const MAX_ANSWER_TOKENS = 400
 const PARTNER_TIMEOUT_MS = 90_000
 const MAX_PARTNER_TOKENS = 4_000
 
-// `withImage` builds the provider's own format for a message that carries a picture.
-function chatMessages(history, withImage) {
+// `withImages` builds the provider's own format for a message that carries pictures.
+function chatMessages(history, withImages) {
   return history.map((message) => ({
     role: message.role === 'model' ? 'assistant' : message.role,
-    ...(message.image ? withImage(message) : { content: message.content })
+    ...(message.images?.length ? withImages(message) : { content: message.content })
   }))
 }
 
@@ -137,14 +137,14 @@ async function streamOpenAI({ apiKey, model }, system, history, onDelta, signal,
         model,
         input: [
           { role: 'developer', content: system },
-          ...chatMessages(history, ({ content, image }) => ({
+          ...chatMessages(history, ({ content, images }) => ({
             content: [
               { type: 'input_text', text: content },
-              {
+              ...images.map(({ mimeType, data }) => ({
                 type: 'input_image',
-                image_url: `data:${image.mimeType};base64,${image.data}`,
+                image_url: `data:${mimeType};base64,${data}`,
                 detail: 'high'
-              }
+              }))
             ]
           }))
         ],
@@ -182,12 +182,12 @@ async function streamClaude({ apiKey, model }, system, history, onDelta, signal,
       model,
       max_tokens: options.maxTokens,
       system,
-      messages: chatMessages(history, ({ content, image }) => ({
+      messages: chatMessages(history, ({ content, images }) => ({
         content: [
-          {
+          ...images.map(({ mimeType, data }) => ({
             type: 'image',
-            source: { type: 'base64', media_type: image.mimeType, data: image.data }
-          },
+            source: { type: 'base64', media_type: mimeType, data }
+          })),
           { type: 'text', text: content }
         ]
       }))
@@ -205,9 +205,9 @@ async function streamGemini({ apiKey, model }, system, history, onDelta, signal,
     contents: history.map((message) => ({
       role: message.role === 'user' ? 'user' : 'model',
       parts: [
-        ...(message.image
-          ? [{ inlineData: { mimeType: message.image.mimeType, data: message.image.data } }]
-          : []),
+        ...(message.images || []).map(({ mimeType, data }) => ({
+          inlineData: { mimeType, data }
+        })),
         { text: message.content }
       ]
     })),
@@ -231,7 +231,10 @@ async function callOllama({ model, url }, system, history, onDelta, signal) {
       model,
       messages: [
         { role: 'system', content: system },
-        ...chatMessages(history, ({ content, image }) => ({ content, images: [image.data] }))
+        ...chatMessages(history, ({ content, images }) => ({
+          content,
+          images: images.map(({ data }) => data)
+        }))
       ],
       stream: false
     }),
@@ -350,7 +353,7 @@ export async function generateMeetingHelp(
  * @returns {Promise<{text: string, provider: string}>}
  */
 async function askProviders(
-  { system, message, image, signal, onStatus, onAttempt, onDelta },
+  { system, message, images, signal, onStatus, onAttempt, onDelta },
   { options, timeoutFor, purpose }
 ) {
   const plan = serviceHealth.order(await getAgentPlan())
@@ -366,7 +369,7 @@ async function askProviders(
         await providerCalls[target.provider](
           target,
           system,
-          [{ role: 'user', content: message, image }],
+          [{ role: 'user', content: message, images }],
           onDelta,
           AbortSignal.any([signal, AbortSignal.timeout(timeoutFor(target))]),
           options
@@ -380,10 +383,10 @@ async function askProviders(
       problems.push(noteFailure(target, error, `${purpose}_provider_failure`))
     }
   }
-  throw combinedFailure(problems, { hasImage: Boolean(image) })
+  throw combinedFailure(problems, { hasImage: Boolean(images?.length) })
 }
 
-/** Answers what is in a screenshot (partner mode). */
+/** Answers what is in one or more screenshots (partner mode). */
 export function answerFromScreen(request) {
   return askProviders(request, {
     options: { maxTokens: MAX_PARTNER_TOKENS, thinks: true },

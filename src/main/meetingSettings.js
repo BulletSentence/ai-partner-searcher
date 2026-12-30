@@ -27,6 +27,7 @@ const allowedFields = [
   'partnerUseObsidian',
   'partnerVaultPath',
   'shortcutCapture',
+  'shortcutCollect',
   'shortcutToggle',
   'shortcutFocus',
   'keepOtherAppFocused'

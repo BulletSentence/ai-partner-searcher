@@ -15,6 +15,9 @@ export function normalizeInterval(seconds) {
   return PARTNER_INTERVALS.includes(Number(seconds)) ? Number(seconds) : DEFAULT_PARTNER_INTERVAL
 }
 
+/** Prints kept to be sent together. Each one makes the answer slower and costs more. */
+export const MAX_COLLECTED = 6
+
 const CELL_DIFFERENCE = 10
 const CHANGED_SHARE = 0.008
 
@@ -32,6 +35,14 @@ export function screenChanged(before, after) {
     if (Math.abs(before[index] - after[index]) > CELL_DIFFERENCE) changed += 1
   }
   return compared > 0 && changed / compared >= CHANGED_SHARE
+}
+
+/** Nothing moved at all: stricter than screenChanged, since scrolled text looks much the same. */
+export function isSameScreen(before, after) {
+  return (
+    before.length === after.length &&
+    after.every((value, index) => Math.abs(value - before[index]) <= 1)
+  )
 }
 
 export function partnerInstructions(language) {
@@ -55,7 +66,11 @@ When there is nothing to solve or answer, or the previous answer you are given a
 `
 }
 
-export function partnerMessage({ question = '', previousAnswer = '' } = {}) {
+export function partnerMessage({ question = '', previousAnswer = '', prints = 1 } = {}) {
+  if (prints > 1) {
+    const order = `These ${prints} screenshots were taken in this order while the user moved through one long content. Read them as a single text: parts may repeat where they overlap, and the rest of the screen may be the same in all of them.\n\n`
+    return order + partnerMessage({ question, previousAnswer })
+  }
   if (question) {
     return `The user asks about what is on the screen: ${question}\nAlways answer this question.`
   }
@@ -94,10 +109,14 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
   let isStopped = false
   let lastSignature = null
   let lastAnswer = ''
+  // Prints waiting to be sent together with the next one asked for, oldest first.
+  let collected = []
+  let collecting = Promise.resolve()
 
   const status = (state, text) => emit({ type: 'status', state, text })
   const showPaused = () => status('paused', 'Pausado: a tela não está sendo vista')
 
+  const showCollected = () => emit({ type: 'collected', count: collected.length })
   const showManual = () => status('manual', 'Manual: a tela só é vista quando você pedir')
 
   function schedule() {
@@ -106,9 +125,36 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
       timer = setTimeout(() => look(), interval * 1_000)
   }
 
+  /** Keeps a print without asking anything, for contents longer than the screen. */
+  function collect() {
+    // One at a time, so that quick presses keep their order.
+    collecting = collecting.then(async () => {
+      if (isStopped) return
+      if (collected.length >= MAX_COLLECTED) {
+        status('error', `Limite de ${MAX_COLLECTED} prints. Use Tirar print para enviar ou limpe.`)
+        return
+      }
+      try {
+        const print = await capture()
+        if (isStopped) return
+        collected.push(print)
+        showCollected()
+        status('idle', `Print ${collected.length} guardado`)
+      } catch (error) {
+        status('error', error.message)
+      }
+    })
+    return collecting
+  }
+
   /** One look at the screen. A forced one (button or question) replaces the look in progress. */
   async function look({ forced = false, question = '' } = {}) {
     if (isStopped || (!forced && (isPaused || controller))) return
+    // Halfway through a long content, an automatic answer would only get in the way.
+    if (!forced && collected.length) {
+      schedule()
+      return
+    }
     controller?.abort()
     clearTimeout(timer)
     const run = new AbortController()
@@ -117,7 +163,12 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
     try {
       status('looking', 'Olhando a tela…')
       const { image, signature } = await capture()
+      await collecting
       if (!isCurrent()) return
+      const kept = forced ? [...collected] : []
+      // The last part may have been kept already, with the screen still on it.
+      const isKept = kept.length > 0 && isSameScreen(kept.at(-1).signature, signature)
+      const images = [...kept.map((print) => print.image), ...(isKept ? [] : [image])]
       if (!forced && !screenChanged(lastSignature, signature)) {
         status('idle', 'Nada mudou na tela')
         return
@@ -131,8 +182,12 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
         sources = [],
         notice = ''
       } = await answer({
-        image,
-        message: partnerMessage({ question, previousAnswer: forced ? '' : lastAnswer }),
+        images,
+        message: partnerMessage({
+          question,
+          previousAnswer: forced ? '' : lastAnswer,
+          prints: images.length
+        }),
         signal: run.signal,
         onStatus: (value) => isCurrent() && status('thinking', value),
         // Each provider tried starts its answer from the beginning.
@@ -145,6 +200,11 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
       })
       if (!isCurrent()) return
       lastSignature = signature
+      if (kept.length) {
+        // Answered; on a failure they stay, to be sent again.
+        collected = collected.filter((print) => !kept.includes(print))
+        showCollected()
+      }
       if (isNothing(text)) {
         emit({ type: 'nothing' })
         status('idle', 'Nada novo para responder na tela')
@@ -176,6 +236,12 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
   return {
     start: () => (interval === MANUAL_INTERVAL ? showManual() : look()),
     lookNow: (question = '') => look({ forced: true, question }),
+    collect,
+    clearCollected() {
+      collected = []
+      showCollected()
+      status('idle', 'Prints guardados descartados')
+    },
     setInterval(seconds) {
       const wasManual = interval === MANUAL_INTERVAL
       interval = normalizeInterval(seconds)
@@ -204,6 +270,7 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
     },
     stop() {
       isStopped = true
+      collected = []
       controller?.abort()
       controller = null
       clearTimeout(timer)

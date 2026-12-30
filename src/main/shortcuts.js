@@ -3,6 +3,7 @@
 
 export const DEFAULT_SHORTCUTS = {
   capture: 'CommandOrControl+Shift+S',
+  collect: 'Control+Alt+J',
   toggle: 'Control+Alt+H',
   focus: 'Insert'
 }
@@ -31,11 +32,11 @@ const normalize = (accelerator, isMac) =>
 
 /**
  * @param {{register: Function, unregister: Function}} registry Electron's globalShortcut.
- * @param {{capture: Function, toggle: Function, focus: Function}} actions What each shortcut does.
+ * @param {{capture: Function, collect: Function, toggle: Function, focus: Function}} actions What each shortcut does.
  */
 export function createShortcuts({ registry, actions, isMac = false }) {
   // An empty string is a shortcut the owner turned off.
-  const current = { capture: '', toggle: '', focus: '' }
+  const current = { capture: '', collect: '', toggle: '', focus: '' }
   let isSuspended = false
 
   function register(id, accelerator) {

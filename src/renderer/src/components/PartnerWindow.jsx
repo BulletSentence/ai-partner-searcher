@@ -79,6 +79,8 @@ function PartnerWindow({
   // Which panel takes the place of the answers: 'context', 'shortcuts' or none.
   const [panel, setPanel] = useState(null)
   const isContextOpen = panel === 'context'
+  // Prints kept to be sent together.
+  const [collected, setCollected] = useState(0)
   const [displays, setDisplays] = useState([])
   const [hasFocus, setHasFocus] = useState(false)
   const [focusKeys, setFocusKeys] = useState('')
@@ -92,6 +94,7 @@ function PartnerWindow({
   useEffect(() => {
     const unsubscribe = window.api.onPartnerEvent((event) => {
       if (event.type === 'status') setStatus({ state: event.state, text: event.text })
+      else if (event.type === 'collected') setCollected(event.count)
       else if (event.type === 'context') {
         setSourceStates((states) => ({ ...states, [event.source]: event }))
       } else if (event.type === 'start') setDraft({ question: event.question, text: '' })
@@ -246,6 +249,13 @@ function PartnerWindow({
         >
           Tirar print
         </button>
+        <button
+          type="button"
+          onClick={() => window.api.collectPartnerPrint()}
+          title="Guardar esta tela sem perguntar ainda, para textos maiores que ela; as teclas estão em Atalhos"
+        >
+          Juntar print
+        </button>
         <label title="De quanto em quanto tempo o parceiro tira um print, ou só quando você pedir">
           <span className="opt-label">Prints</span>
           <select
@@ -305,6 +315,22 @@ function PartnerWindow({
       >
         <span>{status.text}</span>
       </div>
+
+      {collected > 0 && (
+        <div className="partner-collected">
+          <span>
+            {collected === 1 ? '1 print guardado' : `${collected} prints guardados`}. Role a tela e
+            junte mais, ou use Tirar print para enviar tudo.
+          </span>
+          <button
+            type="button"
+            className="modal-button"
+            onClick={() => window.api.clearPartnerPrints()}
+          >
+            Limpar
+          </button>
+        </div>
+      )}
 
       <HealthNotice
         // With no provider at all, the empty window below already says so.
