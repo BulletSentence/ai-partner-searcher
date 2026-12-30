@@ -55,10 +55,13 @@ const stopwords = new Set(
     .filter(Boolean)
 )
 
-let indexedChunks = []
-let postings = new Map()
-let averageLength = 1
-let indexStatus = { files: 0, chunks: 0, locations: [], errors: [] }
+// The meeting's index. The partner mode builds and keeps its own with `buildKnowledgeIndex`.
+let meetingIndex = {
+  chunks: [],
+  postings: new Map(),
+  averageLength: 1,
+  status: { files: 0, chunks: 0, locations: [], errors: [] }
+}
 
 /** Reduces a word to a comparable form: no accents, no plural, so speech and notes match. */
 function normalizeTerm(word) {
@@ -174,7 +177,7 @@ async function buildSearchIndex(chunks, { maybeYield, onProgress }) {
  * Builds an in-memory index for the Obsidian vault and the local project folders.
  * No file content leaves the process at this stage.
  */
-export async function indexKnowledgeSources(
+export async function buildKnowledgeIndex(
   { projectPaths = '', obsidianVaultPath = '', harnessPath = '' } = {},
   { onProgress, signal } = {}
 ) {
@@ -229,28 +232,38 @@ export async function indexKnowledgeSources(
     maybeYield,
     onProgress: (done, total) => onProgress?.({ phase: 'indexing', done, total })
   })
-  // Swapped in together at the end: a search during the build still sees the previous, whole index.
-  indexedChunks = chunks
-  postings = built.postings
-  averageLength = built.averageLength
-  indexStatus = { files, chunks: indexedChunks.length, locations, errors }
-  console.log(`[Context] Indexed ${indexStatus.files} files into ${indexStatus.chunks} chunks.`)
-  return indexStatus
+  console.log(`[Context] Indexed ${files} files into ${chunks.length} chunks.`)
+  return { chunks, ...built, status: { files, chunks: chunks.length, locations, errors } }
+}
+
+/** Prepares the meeting's index. */
+export async function indexKnowledgeSources(sources, options) {
+  // Swapped in whole at the end: a search during the build still sees the previous index.
+  meetingIndex = await buildKnowledgeIndex(sources, options)
+  return meetingIndex.status
 }
 
 export function getKnowledgeIndexStatus() {
-  return indexStatus
+  return meetingIndex.status
 }
 
 export function getIndexedChunks() {
-  return indexedChunks
+  return meetingIndex.chunks
 }
 
 /**
  * Finds the best excerpts for one spoken question or screen capture.
  * `context` is the preceding conversation: its words count, but far less than the question's own.
  */
-export function findRelevantContext(query, { limit = 4, source = 'all', context = '' } = {}) {
+export function findRelevantContext(query, options) {
+  return searchKnowledgeIndex(meetingIndex, query, options)
+}
+
+export function searchKnowledgeIndex(
+  { chunks: indexedChunks, postings, averageLength },
+  query,
+  { limit = 4, source = 'all', context = '' } = {}
+) {
   if (!indexedChunks.length) return []
   const queryWeights = new Map()
   for (const term of tokenize(context)) queryWeights.set(term, CONTEXT_TERM_WEIGHT)

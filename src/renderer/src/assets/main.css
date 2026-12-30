@@ -810,3 +810,640 @@ body {
 .hud-shell .markdown-content li:last-child {
   margin-bottom: 0;
 }
+
+/* Answers written in Markdown, on every screen. */
+.markdown-content p {
+  margin: 0 0 10px 0;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  margin: 0 0 10px 0;
+  padding-left: 20px;
+}
+
+.markdown-content li {
+  margin-bottom: 6px;
+}
+
+.markdown-content code {
+  background: rgba(255, 255, 255, 0.08);
+  color: #22d3ee;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.85em;
+}
+
+.markdown-content pre {
+  background: rgba(0, 0, 0, 0.25);
+  padding: 12px;
+  border-radius: 10px;
+  overflow-x: auto;
+  margin: 12px 0;
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.markdown-content pre code {
+  background: transparent;
+  color: #e2e8f0;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.85em;
+}
+
+.markdown-content table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 12px 0;
+}
+
+.markdown-content th,
+.markdown-content td {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 8px 12px;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.markdown-content th {
+  background: rgba(255, 255, 255, 0.03);
+  color: #22d3ee;
+  font-weight: 600;
+}
+
+/* Floating hub. Sizes in px: the window has a fixed size (see hubLayout.js in the main process),
+ * and the 64 px button square must stay in its corner while the window grows. */
+.hub {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.hub-button {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  margin: 8px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.94);
+  color: #22d3ee;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.45);
+  touch-action: none;
+  transition: background 0.15s;
+}
+
+.hub-button:hover,
+.hub.is-open .hub-button {
+  background: #155e75;
+  color: #ecfeff;
+}
+
+/* A meeting is being recorded behind the button: red and moving; amber when no audio arrives. */
+.hub-button.is-recording {
+  --recording: #f87171;
+  border-color: var(--recording);
+}
+
+.hub-button.is-stalled {
+  --recording: #fbbf24;
+}
+
+.hub-bars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+}
+
+.hub-bars span {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--recording);
+  transition: height 0.12s ease-out;
+}
+
+.hub-button.is-recording::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid #0f172a;
+  border-radius: 50%;
+  background: var(--recording);
+  animation: hub-recording 1.6s ease-in-out infinite;
+}
+
+.hub-button.is-stalled::after {
+  animation: none;
+}
+
+/* An answer is being written. */
+.hub-button.is-answering::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 2px solid transparent;
+  border-top-color: #22d3ee;
+  border-right-color: #22d3ee;
+  border-radius: 50%;
+  animation: hub-answering 0.9s linear infinite;
+}
+
+/* Answers that arrived while the meeting was collapsed. */
+.hub-badge {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  box-sizing: border-box;
+  width: 19px;
+  height: 19px;
+  border: 2px solid #0f172a;
+  border-radius: 50%;
+  background: #22d3ee;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+@keyframes hub-answering {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes hub-recording {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-button.is-recording::after,
+  .hub-button.is-answering::before {
+    animation: none;
+  }
+}
+
+.hub-up .hub-button {
+  bottom: 0;
+}
+
+.hub-down .hub-button {
+  top: 0;
+}
+
+.hub-left .hub-button {
+  right: 0;
+}
+
+.hub-right .hub-button {
+  left: 0;
+}
+
+.hub-bubbles {
+  position: absolute;
+  width: 214px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  visibility: hidden;
+}
+
+.hub.is-open .hub-bubbles {
+  visibility: visible;
+}
+
+.hub-up .hub-bubbles {
+  bottom: 68px;
+}
+
+.hub-down .hub-bubbles {
+  top: 68px;
+  flex-direction: column-reverse;
+}
+
+.hub-left .hub-bubbles {
+  right: 8px;
+  align-items: flex-end;
+}
+
+.hub-right .hub-bubbles {
+  left: 8px;
+  align-items: flex-start;
+}
+
+.hub-bubble {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px 0 12px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.96);
+  color: #f1f5f9;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 0.12s,
+    transform 0.12s,
+    background 0.12s;
+}
+
+.hub-down .hub-bubble {
+  transform: translateY(-8px);
+}
+
+.hub.is-open .hub-bubble {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0.05s, 0.05s, 0s;
+}
+
+.hub-bubble.is-minor {
+  height: 34px;
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+  font-size: 13px;
+}
+
+.hub-bubble:hover,
+.hub-bubble:focus-visible {
+  background: #155e75;
+}
+
+.hub-bubble-icon {
+  width: 20px;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-bubble {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* Partner mode: a small window beside the work, with the answers taking most of it. */
+.partner-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  background: rgba(15, 15, 20, max(var(--hud-alpha, 0.62), 0.8));
+  backdrop-filter: blur(16px);
+  color: #f1f5f9;
+}
+
+.partner-topbar {
+  flex: 0 0 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 12px;
+  border-bottom: 2px solid #22d3ee;
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.partner-topbar .bar-title {
+  color: #22d3ee;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.partner-icon-button {
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: #cbd5e1;
+  font-size: 0.8rem;
+}
+
+.partner-icon-button.is-close {
+  color: #f87171;
+}
+
+.partner-options {
+  flex: 0 0 auto;
+}
+
+.partner-options button,
+.partner-ask button,
+.partner-context .modal-button {
+  font-size: 0.78rem;
+}
+
+.partner-status {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px 4px;
+  color: #94a3b8;
+  font-size: 0.72rem;
+}
+
+.partner-status::before {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.partner-status.is-busy::before {
+  background: #22d3ee;
+}
+
+.partner-status.is-paused::before,
+.partner-status.is-manual::before {
+  background: #94a3b8;
+}
+
+.partner-status.is-error {
+  color: #fca5a5;
+}
+
+.partner-status.is-error::before {
+  background: #f87171;
+}
+
+.partner-answers {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 14px 10px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  user-select: text;
+}
+
+.partner-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  color: #94a3b8;
+  text-align: center;
+}
+
+.partner-empty small {
+  color: #64748b;
+  font-size: 0.72rem;
+}
+
+.partner-code {
+  position: relative;
+}
+
+.markdown-content .partner-code pre {
+  padding-right: 76px;
+}
+
+.partner-copy {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 2px 8px;
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.9);
+  color: #a5f3fc;
+  font-size: 0.68rem;
+}
+
+.partner-ask {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px 12px;
+}
+
+.partner-ask input {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.05);
+  color: #f8fafc;
+  font-size: 0.82rem;
+}
+
+.partner-ask input:focus {
+  border-color: rgba(34, 211, 238, 0.5);
+}
+
+/* The list of a select is drawn inside the page. The system's own list is a separate window, which
+ * the privacy mode does not cover. */
+select,
+::picker(select) {
+  appearance: base-select;
+}
+
+select {
+  align-items: center;
+  min-block-size: 0;
+}
+
+::picker(select) {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 8px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 0.78rem;
+}
+
+select option {
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+
+select option:hover,
+select option:focus-visible {
+  background: #155e75;
+}
+
+.page-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(300px, calc(100vw - 12px));
+  padding: 5px 9px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 6px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.page-tooltip.is-visible {
+  visibility: visible;
+}
+
+.partner-answers[hidden] {
+  display: none;
+}
+
+/* The partner's sources take the place of the answers while they are being chosen. */
+.partner-context {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 14px 10px;
+  font-size: 0.8rem;
+}
+
+.partner-context-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.partner-context-header h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.partner-context-note {
+  margin: 6px 0 4px;
+  color: #94a3b8;
+  font-size: 0.74rem;
+}
+
+.partner-source {
+  padding: 12px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.partner-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  border: 1px solid rgba(34, 211, 238, 0.2);
+  border-radius: 8px;
+  color: #cbd5e1;
+  font-size: 0.74rem;
+}
+
+.partner-folder span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.partner-source-state {
+  margin-top: 8px;
+  color: #94a3b8;
+  font-size: 0.74rem;
+}
+
+.partner-source-state.is-ready {
+  color: #86efac;
+}
+
+.partner-source-state.is-error {
+  color: #fca5a5;
+}
+
+/* Obsidian's addition to a meeting answer: below it and apart from it. */
+.answer-complement {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  border-radius: 8px;
+  background: rgba(167, 139, 250, 0.08);
+}
+
+.answer-complement-label {
+  margin-bottom: 2px;
+  color: #c4b5fd;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.answer-complement.is-pending {
+  color: #94a3b8;
+  font-size: 0.72rem;
+}
+
+/* Something the answers depend on is not working. Amber: there is a way around it; red: none. */
+.health-notice {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 14px 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  border-radius: 8px;
+  background: rgba(69, 47, 8, 0.75);
+  color: #fde68a;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.setup-body .health-notice {
+  margin: 0;
+}
+
+.health-notice.is-blocked {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(76, 20, 20, 0.75);
+  color: #fecaca;
+}
+
+.health-notice strong {
+  font-weight: 600;
+}
+
+.health-notice-text {
+  flex: 1 1 220px;
+}
+
+.health-notice-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.health-notice .modal-button {
+  padding: 4px 10px;
+  font-size: 0.72rem;
+}
+
+.answer-error {
+  padding: 10px 12px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 8px;
+  background: rgba(76, 20, 20, 0.75);
+  color: #fecaca;
+  font-size: 0.82rem;
+}

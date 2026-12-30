@@ -1,6 +1,9 @@
-import { useState, useEffect, useRef } from 'react'
+import { useCallback, useState, useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import HealthNotice from './components/HealthNotice'
+import Hub from './components/Hub'
+import PartnerWindow from './components/PartnerWindow'
 
 function withoutDeleted(sessions, deleted) {
   return (Array.isArray(sessions) ? sessions : []).filter(
@@ -55,7 +58,30 @@ function renderContentProtectionBadge(isProtected) {
   )
 }
 
+/** What Obsidian added to an answer, always below it and visibly apart. */
+function Complement({ value, showSources }) {
+  if (!value) return null
+  if (!value.text) {
+    return <div className="answer-complement is-pending">Buscando complemento no Obsidian…</div>
+  }
+  return (
+    <div className="answer-complement">
+      <div className="answer-complement-label">Complemento do Obsidian</div>
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{value.text}</ReactMarkdown>
+      {showSources && value.sources?.length > 0 && (
+        <div className="previous-answer-sources">
+          {value.sources.map((source) => source.split('/').pop()).join(' · ')}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const AUDIO_STALL_MS = 4_000
+
 function App() {
+  // The hub is the home screen; each mode is a view of the same window.
+  const [view, setView] = useState('hub')
   const [isSetupComplete, setIsSetupComplete] = useState(false)
 
   // Form State
@@ -80,7 +106,14 @@ function App() {
     showManualQuestion: true,
     // Appearance: dark or light palette, and how opaque the window background is (30–100).
     theme: 'dark',
-    backgroundOpacity: 62
+    backgroundOpacity: 62,
+    // Partner mode: seconds between two prints of the screen; 0 is manual.
+    partnerInterval: 15,
+    // Its optional sources, each on or off by itself. An empty vault means the meeting's vault.
+    partnerUseProjects: false,
+    partnerProjectPaths: '',
+    partnerUseObsidian: false,
+    partnerVaultPath: ''
   })
 
   // History Log States
@@ -101,6 +134,12 @@ function App() {
   const [savedMeetingFolder, setSavedMeetingFolder] = useState('')
   const [finalTranscriptStatus, setFinalTranscriptStatus] = useState(null)
   const [aiAnswer, setAiAnswer] = useState('')
+  // Obsidian's addition to the current answer: null, or { text, sources } (empty text: searching).
+  const [complement, setComplement] = useState(null)
+  // Why the current question got no answer, in plain words.
+  const [answerError, setAnswerError] = useState('')
+  // The provider writing now: another one taking over starts the answer from the beginning.
+  const streamingProviderRef = useRef('')
   const [aiProvider, setAiProvider] = useState('')
   const [aiSources, setAiSources] = useState([])
   const [aiLatency, setAiLatency] = useState(null)
@@ -117,6 +156,12 @@ function App() {
   const [sourceFilter, setSourceFilter] = useState('all')
   const [hasLoadedSettings, setHasLoadedSettings] = useState(false)
   const [audioLevel, setAudioLevel] = useState(0)
+  const lastAudioAtRef = useRef(0)
+  // During a meeting, no audio at all is arriving (silence still arrives, as level 0).
+  const [isAudioStalled, setIsAudioStalled] = useState(false)
+  // Answers finished so far, and how many of them were there when the meeting was collapsed.
+  const [answersDone, setAnswersDone] = useState(0)
+  const [answersSeen, setAnswersSeen] = useState(0)
   const [audioSource, setAudioSource] = useState('SYSTEM')
   const [isClickThrough, setIsClickThrough] = useState(true)
   const transcriptEndRef = useRef(null)
@@ -378,6 +423,9 @@ function App() {
       if (finished) setPreviousAnswers((current) => [finished, ...current].slice(0, 2))
       completedAnswerRef.current = null
       setCurrentQuestion(data?.question || '')
+      setComplement(null)
+      setAnswerError('')
+      streamingProviderRef.current = ''
       setAiAnswer('')
       setAiProvider('')
       setAiSources([])
@@ -388,12 +436,32 @@ function App() {
 
     window.api.onAiAnswerDelta((data) => {
       if (data && typeof data === 'object') {
-        setAiAnswer((current) => current + (data.delta || ''))
+        const isSameProvider = streamingProviderRef.current === data.provider
+        streamingProviderRef.current = data.provider
+        setAiAnswer((current) => (isSameProvider ? current : '') + (data.delta || ''))
         setAiProvider(data.provider || '')
         setAiSources(Array.isArray(data.sources) ? data.sources : [])
         setAiLatency(data.latency || null)
         setAnswerStatus(data.status || 'Respondendo…')
       }
+    })
+
+    window.api.onAiAnswerError((message) => {
+      setAiAnswer('')
+      setIsAnswerStreaming(false)
+      setAnswerError(message)
+      setAnswerStatus('Sem resposta')
+    })
+
+    window.api.onAiComplement((event) => {
+      if (event?.state === 'searching' || event?.state === 'writing') setComplement({ text: '' })
+      else if (event?.state === 'delta') {
+        setComplement((current) => ({ text: (current?.text || '') + event.delta }))
+      } else if (event?.state === 'done') {
+        const value = { text: event.text, sources: event.sources }
+        setComplement(value)
+        if (completedAnswerRef.current) completedAnswerRef.current.complement = value
+      } else setComplement(null)
     })
 
     window.api.onAiAnswerStatus((status) => {
@@ -415,23 +483,75 @@ function App() {
         setAiSources(sources)
         setAiLatency(data.latency || null)
         setIsAnswerStreaming(false)
+        setAnswersDone((count) => count + 1)
         setAnswerStatus('Resposta pronta')
       }
     })
 
     // Listen for audio levels
     window.api.onAudioLevel((level) => {
+      lastAudioAtRef.current = Date.now()
       setAudioLevel(level)
     })
   }, [])
+
+  // Only on the Mac is the audio continuous; elsewhere the system may send nothing in silence.
+  useEffect(() => {
+    if (!isSetupComplete || !window.api.isMac) return
+    lastAudioAtRef.current = Date.now()
+    const timer = setInterval(
+      () => setIsAudioStalled(Date.now() - lastAudioAtRef.current > AUDIO_STALL_MS),
+      1_000
+    )
+    return () => {
+      clearInterval(timer)
+      setIsAudioStalled(false)
+    }
+  }, [isSetupComplete])
 
   // Auto-scroll the live transcript view to the latest entry
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [transcriptionHistory, transcription])
 
-  const handleStart = async () => {
+  // The AI keys and Obsidian, tested before they are needed and updated when a call fails.
+  const [health, setHealth] = useState(null)
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false)
+  // Asks for confirmation when a meeting would start with no AI able to answer.
+  const [isStartWarningOpen, setIsStartWarningOpen] = useState(false)
+  const { obsidianVaultPath, harnessPath } = formData
+
+  const checkServices = useCallback(async () => {
+    setIsCheckingHealth(true)
+    try {
+      const state = await window.api.checkServices({
+        obsidianVaultPath,
+        harnessPath,
+        // The partner has its own Obsidian choice and reports on it by itself.
+        usesObsidian: view === 'meeting' && Boolean(obsidianVaultPath || harnessPath)
+      })
+      setHealth(state)
+      return state
+    } catch (error) {
+      console.error('Error checking the services:', error)
+      return null
+    } finally {
+      setIsCheckingHealth(false)
+    }
+  }, [view, obsidianVaultPath, harnessPath])
+
+  useEffect(() => window.api.onServiceHealth(setHealth), [])
+
+  const handleStart = async ({ withoutAI = false } = {}) => {
     if (!formData.transcriberModel || !transcriberStatus.ready) return
+    setIsStartWarningOpen(false)
+    if (!withoutAI) {
+      const state = await checkServices()
+      if (state && !state.canAnswer) {
+        setIsStartWarningOpen(true)
+        return
+      }
+    }
     setIsPreparingSources(true)
     setPrepProgress({ phase: 'starting' })
     setSavedMeetingFolder('')
@@ -465,7 +585,7 @@ function App() {
 
   // Grows or shrinks the window so the answers fit, as long as automatic height is on.
   useEffect(() => {
-    if (!isSetupComplete || !formData.autoHeight) return
+    if (view !== 'meeting' || !isSetupComplete || !formData.autoHeight) return
     const area = answerAreaRef.current
     const content = answerContentRef.current
     if (!area || !content || typeof ResizeObserver === 'undefined') return
@@ -485,13 +605,15 @@ function App() {
       clearTimeout(timer)
       observer.disconnect()
     }
-  }, [isSetupComplete, formData.autoHeight, formData.transcriptCollapsed])
+  }, [view, isSetupComplete, formData.autoHeight, formData.transcriptCollapsed])
 
   const handleStop = () => {
     window.api.stopMeeting()
     completedAnswerRef.current = null
     setPreviousAnswers([])
     setCurrentQuestion('')
+    setComplement(null)
+    setAnswerError('')
     setTranscription(null)
     setTranscriptionHistory([])
     setAiAnswer('')
@@ -614,6 +736,14 @@ function App() {
       .catch((err) => console.error('Error loading AI providers:', err))
   }, [])
 
+  // Checked again whenever a mode opens or a key, the model or a folder changes.
+  const providersKey = configuredProviders.map(({ id, hint, model }) => [id, hint, model]).join()
+  useEffect(() => {
+    if (view === 'hub' || isSetupComplete || !hasLoadedSettings) return
+    const timeoutId = setTimeout(checkServices, 300)
+    return () => clearTimeout(timeoutId)
+  }, [view, isSetupComplete, hasLoadedSettings, providersKey, checkServices])
+
   // Runs one settings action; the main process always answers with the fresh public state.
   const runProviderAction = async (busyKey, action, successText) => {
     setProviderBusy(busyKey)
@@ -659,6 +789,30 @@ function App() {
     setIsSettingsOpen(true)
   }
 
+  // The window takes its new shape first, so the page never renders squeezed into the old one.
+  const openView = async (next) => {
+    if (next !== 'hub') await window.api.setView(next)
+    setView(next)
+  }
+
+  // Settings live on the meeting screen; opened from the hub or the partner, closing them goes back.
+  const settingsOriginRef = useRef(null)
+  const openSettingsFrom = async (origin) => {
+    settingsOriginRef.current = origin
+    await openView('meeting')
+    openSettings()
+  }
+  const closeSettings = () => {
+    setIsSettingsOpen(false)
+    const origin = settingsOriginRef.current
+    settingsOriginRef.current = null
+    if (origin) openView(origin)
+  }
+  const closeSettingsRef = useRef(closeSettings)
+  useEffect(() => {
+    closeSettingsRef.current = closeSettings
+  })
+
   // The meeting waiting for confirmation in the delete modal.
   const [pendingDelete, setPendingDelete] = useState(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -666,7 +820,7 @@ function App() {
   useEffect(() => {
     if (!isSettingsOpen) return
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setIsSettingsOpen(false)
+      if (event.key === 'Escape') closeSettingsRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -734,6 +888,103 @@ function App() {
     whiteSpace: 'nowrap'
   }
 
+  // A meeting collapsed into the button: it goes on recording, and no other mode can start.
+  if (view === 'hub' && isSetupComplete) {
+    const resume = () => openView('meeting')
+    return (
+      <Hub
+        onResume={resume}
+        recording={{
+          level: audioLevel,
+          isStalled: isAudioStalled,
+          isAnswering: isAnswerStreaming,
+          newAnswers: answersDone - answersSeen
+        }}
+        items={[
+          {
+            id: 'resume',
+            icon: '🎙️',
+            label: 'Voltar à reunião',
+            description: 'A gravação, a transcrição e as respostas continuam',
+            onSelect: resume
+          },
+          {
+            id: 'quit',
+            icon: '✕',
+            label: 'Encerrar e sair',
+            description: 'Salva a gravação e fecha o DataWatch',
+            minor: true,
+            onSelect: () => window.api.close()
+          }
+        ]}
+      />
+    )
+  }
+
+  if (view === 'hub') {
+    return (
+      <Hub
+        items={[
+          {
+            id: 'partner',
+            icon: '👀',
+            label: 'Modo parceiro',
+            description: 'Olha a tela de tempos em tempos, resolve códigos e responde perguntas',
+            onSelect: () => openView('partner')
+          },
+          {
+            id: 'meeting',
+            icon: '🎙️',
+            label: 'Nova reunião',
+            description: 'Transcreve a conversa e sugere respostas; também abre o histórico',
+            onSelect: () => openView('meeting')
+          },
+          {
+            id: 'settings',
+            icon: '⚙️',
+            label: 'Configurações',
+            description: 'Chaves de API, modelo do agente e aparência',
+            minor: true,
+            onSelect: () => openSettingsFrom('hub')
+          },
+          {
+            id: 'quit',
+            icon: '✕',
+            label: 'Sair',
+            description: 'Fechar o DataWatch',
+            minor: true,
+            onSelect: () => window.api.close()
+          }
+        ]}
+      />
+    )
+  }
+
+  if (view === 'partner') {
+    return (
+      <PartnerWindow
+        interval={formData.partnerInterval}
+        language={formData.language}
+        context={{
+          useProjects: formData.partnerUseProjects,
+          projectPaths: formData.partnerProjectPaths,
+          useObsidian: formData.partnerUseObsidian,
+          vaultPath: formData.partnerVaultPath || formData.obsidianVaultPath
+        }}
+        onContextChange={(change) => setFormData((current) => ({ ...current, ...change }))}
+        providerLabel={primaryProvider ? `${primaryProvider.short} · ${primaryProvider.model}` : ''}
+        onIntervalChange={(partnerInterval) =>
+          setFormData((current) => ({ ...current, partnerInterval }))
+        }
+        health={health}
+        isCheckingHealth={isCheckingHealth}
+        onCheckHealth={checkServices}
+        onSettings={() => openSettingsFrom('partner')}
+        onHome={() => openView('hub')}
+      />
+    )
+  }
+
   if (!isSetupComplete) {
     return (
       <div
@@ -756,56 +1007,6 @@ function App() {
         }}
       >
         <style>{`
-          .markdown-content p {
-            margin: 0 0 10px 0;
-          }
-          .markdown-content ul, .markdown-content ol {
-            margin: 0 0 10px 0;
-            padding-left: 20px;
-          }
-          .markdown-content li {
-            margin-bottom: 6px;
-          }
-          .markdown-content code {
-            background: rgba(255, 255, 255, 0.08);
-            color: #22d3ee;
-            padding: 2px 5px;
-            border-radius: 4px;
-            font-family: ui-monospace, SFMono-Regular, monospace;
-            font-size: 0.85em;
-          }
-          .markdown-content pre {
-            background: rgba(0, 0, 0, 0.25);
-            padding: 12px;
-            border-radius: 10px;
-            overflow-x: auto;
-            margin: 12px 0;
-            border: 1px solid rgba(255, 255, 255, 0.04);
-          }
-          .markdown-content pre code {
-            background: transparent;
-            color: #e2e8f0;
-            padding: 0;
-            border-radius: 0;
-            font-size: 0.85em;
-          }
-          .markdown-content table {
-            border-collapse: collapse;
-            width: 100%;
-            margin: 12px 0;
-          }
-          .markdown-content th, .markdown-content td {
-            border: 1px solid rgba(255, 255, 255, 0.08);
-            padding: 8px 12px;
-            text-align: left;
-            font-size: 0.85rem;
-          }
-          .markdown-content th {
-            background: rgba(255, 255, 255, 0.03);
-            color: #22d3ee;
-            font-weight: 600;
-          }
-
           /* Custom scrollbar styles */
           ::-webkit-scrollbar {
             width: 5px;
@@ -853,6 +1054,15 @@ function App() {
               WebkitAppRegion: 'no-drag'
             }}
           >
+            <button
+              type="button"
+              onClick={() => openView('hub')}
+              title="Voltar ao botão flutuante com os modos"
+              className="topbar-text-button"
+              disabled={isPreparingSources}
+            >
+              Início
+            </button>
             <button
               type="button"
               onClick={openSettings}
@@ -1028,7 +1238,7 @@ function App() {
         )}
 
         {isSettingsOpen && (
-          <div className="modal-backdrop" onClick={() => setIsSettingsOpen(false)}>
+          <div className="modal-backdrop" onClick={closeSettings}>
             <div
               role="dialog"
               aria-modal="true"
@@ -1038,11 +1248,7 @@ function App() {
             >
               <div className="settings-header">
                 <h3 id="settings-title">Configurações</h3>
-                <button
-                  type="button"
-                  className="modal-button"
-                  onClick={() => setIsSettingsOpen(false)}
-                >
+                <button type="button" className="modal-button" onClick={closeSettings}>
                   Fechar
                 </button>
               </div>
@@ -1539,7 +1745,59 @@ function App() {
           </div>
         )}
 
+        {isStartWarningOpen && health && (
+          <div className="modal-backdrop" onClick={() => setIsStartWarningOpen(false)}>
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="start-modal-title"
+              aria-describedby="start-modal-text"
+              className="modal-card"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h3 id="start-modal-title">Iniciar sem respostas da IA?</h3>
+              <p id="start-modal-text">
+                {health.problems.join(' ')} A reunião pode ser gravada e transcrita mesmo assim, mas
+                nenhuma pergunta será respondida.
+              </p>
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="modal-button"
+                  onClick={() => setIsStartWarningOpen(false)}
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  className="modal-button"
+                  onClick={() => handleStart({ withoutAI: true })}
+                >
+                  Só gravar e transcrever
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  className="modal-button modal-button-primary"
+                  onClick={() => {
+                    setIsStartWarningOpen(false)
+                    openSettings()
+                  }}
+                >
+                  Configurações
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="setup-body">
+          <HealthNotice
+            health={health}
+            isChecking={isCheckingHealth}
+            onRetry={checkServices}
+            onSettings={openSettings}
+          />
           {/* Config Form Fields */}
           <div>
             <h2
@@ -2005,9 +2263,12 @@ function App() {
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
             <button
-              onClick={handleStart}
+              onClick={() => handleStart()}
               disabled={
-                isPreparingSources || !transcriberStatus.ready || !formData.transcriberModel
+                isPreparingSources ||
+                isCheckingHealth ||
+                !transcriberStatus.ready ||
+                !formData.transcriberModel
               }
               style={{
                 background: 'linear-gradient(135deg, #06b6d4 0%, #0891b2 100%)',
@@ -2032,7 +2293,9 @@ function App() {
                   ? 'Adaptador Whisper ausente'
                   : transcriptionModels.length === 0
                     ? 'Modelo Whisper ausente'
-                    : 'Iniciar reunião'}
+                    : isCheckingHealth
+                      ? 'Verificando IA e Obsidian…'
+                      : 'Iniciar reunião'}
             </button>
           </div>
         </div>
@@ -2065,56 +2328,6 @@ function App() {
           font-size: 0.8rem !important;
           padding: 2px 6px !important;
           user-select: none !important;
-        }
-
-        .markdown-content p {
-          margin: 0 0 10px 0;
-        }
-        .markdown-content ul, .markdown-content ol {
-          margin: 0 0 10px 0;
-          padding-left: 20px;
-        }
-        .markdown-content li {
-          margin-bottom: 6px;
-        }
-        .markdown-content code {
-          background: rgba(255, 255, 255, 0.08);
-          color: #22d3ee;
-          padding: 2px 5px;
-          border-radius: 4px;
-          font-family: ui-monospace, SFMono-Regular, monospace;
-          font-size: 0.85em;
-        }
-        .markdown-content pre {
-          background: rgba(0, 0, 0, 0.25);
-          padding: 12px;
-          border-radius: 10px;
-          overflow-x: auto;
-          margin: 12px 0;
-          border: 1px solid rgba(255, 255, 255, 0.04);
-        }
-        .markdown-content pre code {
-          background: transparent;
-          color: #e2e8f0;
-          padding: 0;
-          border-radius: 0;
-          font-size: 0.85em;
-        }
-        .markdown-content table {
-          border-collapse: collapse;
-          width: 100%;
-          margin: 12px 0;
-        }
-        .markdown-content th, .markdown-content td {
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          padding: 8px 12px;
-          text-align: left;
-          font-size: 0.85rem;
-        }
-        .markdown-content th {
-          background: rgba(255, 255, 255, 0.03);
-          color: #22d3ee;
-          font-weight: 600;
         }
       `}</style>
 
@@ -2168,6 +2381,27 @@ function App() {
             }}
           >
             {isClickThrough ? 'Interagir' : 'Atravessar'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAnswersSeen(answersDone)
+              openView('hub')
+            }}
+            className="window-control-btn"
+            title="Recolher para o botão flutuante; a reunião continua gravando e respondendo"
+            style={{
+              background: 'none',
+              border: '1px solid rgba(34, 211, 238, 0.3)',
+              borderRadius: '6px',
+              color: '#cbd5e1',
+              cursor: 'pointer',
+              fontSize: '0.7rem',
+              padding: '3px 8px',
+              WebkitAppRegion: 'no-drag'
+            }}
+          >
+            Recolher
           </button>
           <span
             onClick={handleStop}
@@ -2313,6 +2547,8 @@ function App() {
               window.api.setAutoAnswer(enabled)
               if (!enabled) {
                 setIsAnswerStreaming(false)
+                // The main process drops what was in progress; a finished complement stays.
+                setComplement((current) => (current?.sources ? current : null))
                 setAnswerStatus('Respostas automáticas desativadas')
               } else setAnswerStatus('Ouvindo')
             }}
@@ -2354,6 +2590,8 @@ function App() {
           <span className="opt-label">Pergunta</span>
         </label>
       </div>
+
+      <HealthNotice health={health} />
 
       {/* Main HUD Dashboard */}
       <div
@@ -2716,7 +2954,12 @@ function App() {
                   </button>
                 </div>
               )}
-              {aiAnswer ? (
+              {answerError ? (
+                <div className="answer-error" role="alert">
+                  {currentQuestion && <div className="answer-question">{currentQuestion}</div>}
+                  {answerError}
+                </div>
+              ) : aiAnswer ? (
                 <>
                   {currentQuestion && (
                     <div className="answer-question" title={currentQuestion}>
@@ -2724,6 +2967,7 @@ function App() {
                     </div>
                   )}
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{aiAnswer}</ReactMarkdown>
+                  <Complement value={complement} showSources={formData.showLivePreview} />
                   {/* Sources are debugging detail: shown only with the debug option (Prévia) on. */}
                   {formData.showLivePreview && aiSources.length > 0 && (
                     <div
@@ -2775,6 +3019,10 @@ function App() {
                       </div>
                     )}
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{previous.answer}</ReactMarkdown>
+                    <Complement
+                      value={previous.complement}
+                      showSources={formData.showLivePreview}
+                    />
                     {formData.showLivePreview && previous.sources.length > 0 && (
                       <div className="previous-answer-sources">
                         {previous.sources.map((source) => source.split('/').pop()).join(' · ')}

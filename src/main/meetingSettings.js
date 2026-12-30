@@ -19,7 +19,12 @@ const allowedFields = [
   'autoHeight',
   'showManualQuestion',
   'theme',
-  'backgroundOpacity'
+  'backgroundOpacity',
+  'partnerInterval',
+  'partnerUseProjects',
+  'partnerProjectPaths',
+  'partnerUseObsidian',
+  'partnerVaultPath'
 ]
 
 function getSettingsPath() {

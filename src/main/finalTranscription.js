@@ -2,7 +2,7 @@ import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import { join } from 'path'
-import { formatClock, runFfmpeg, speakerLabel } from './meetingRecorder.js'
+import { answeredQuestionLines, formatClock, runFfmpeg, speakerLabel } from './meetingRecorder.js'
 import { isEchoOfOthers, isUsableTranscript } from './transcriptFilter.js'
 
 const TRACK_FILES = { others: 'audio-participantes.wav', me: 'audio-eu.wav' }
@@ -167,14 +167,7 @@ function formatFinalTranscript({ summary, transcript, modelLabel, durationMs }) 
         )
       : ['_Nenhuma fala foi encontrada na gravação._', ''])
   ]
-  const answered = (summary?.diagnostics || []).filter((item) => item.question && item.answer)
-  if (answered.length) {
-    lines.push('## Perguntas respondidas pelo copiloto', '')
-    for (const item of answered) {
-      lines.push(`### ${item.question}`, '', item.answer, '')
-      if (item.sources?.length) lines.push(`Fontes: ${[...new Set(item.sources)].join(', ')}`, '')
-    }
-  }
+  lines.push(...answeredQuestionLines(summary?.diagnostics))
   return lines.join('\n')
 }
 

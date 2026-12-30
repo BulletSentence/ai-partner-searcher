@@ -5,6 +5,35 @@ import Anthropic from '@anthropic-ai/sdk'
 import { describeProviderError, logRuntimeEvent } from './runtimeLogger'
 import { PROVIDERS } from './aiProviders.js'
 import { getAgentPlan } from './providerSettings'
+import { NO_PROVIDER, classifyProviderError, createServiceHealth } from './serviceHealth.js'
+
+let publishHealth = () => {}
+export const serviceHealth = createServiceHealth({ onChange: (state) => publishHealth(state) })
+/** Where changes in the services' state are sent. */
+export function onServiceHealthChange(callback) {
+  publishHealth = callback
+}
+
+/** Logs a failed call, remembers it when it is lasting, and returns it in plain words. */
+function noteFailure(target, error, event) {
+  const problem = classifyProviderError(error, target)
+  const label = providerLabel(target)
+  logRuntimeEvent(event, { provider: label, kind: problem.kind, ...describeProviderError(error) })
+  console.warn(`[AI Service] ${label} failed (${problem.kind}): ${error.message}`)
+  serviceHealth.reportProvider(target.provider, problem)
+  return problem
+}
+
+/** One message for the owner out of everything that was tried. */
+function combinedFailure(problems, { hasImage = false } = {}) {
+  const texts = [...new Set(problems.map(({ text }) => text))]
+  if (hasImage && problems.some(({ kind }) => kind === 'request')) {
+    texts.push('O modelo escolhido precisa aceitar imagens.')
+  }
+  return Object.assign(new Error(texts.join(' ')), {
+    lasting: problems.every(({ lasting }) => lasting)
+  })
+}
 
 let dynamicSystemInstruction = ''
 let conversationHistory = []
@@ -79,29 +108,47 @@ const CLOUD_TIMEOUT_MS = 15_000
 const OLLAMA_TIMEOUT_MS = 45_000
 const MAX_ANSWER_TOKENS = 400
 
-function chatMessages(history) {
+// Solving what is on the screen (code included) takes longer and needs more room than a spoken line.
+const PARTNER_TIMEOUT_MS = 90_000
+const MAX_PARTNER_TOKENS = 4_000
+
+// `withImage` builds the provider's own format for a message that carries a picture.
+function chatMessages(history, withImage) {
   return history.map((message) => ({
     role: message.role === 'model' ? 'assistant' : message.role,
-    content: message.content
+    ...(message.image ? withImage(message) : { content: message.content })
   }))
 }
 
 // Reasoning models answer a live question far faster with reasoning turned down.
-function openaiReasoning(model) {
+function openaiReasoning(model, thinks) {
+  if (thinks && /^(gpt-[5-9]|o\d)/.test(model)) return { effort: 'low' }
   if (/^gpt-([6-9]|5\.[1-9])/.test(model)) return { effort: 'none' }
   if (/^(gpt-5|o\d)/.test(model)) return { effort: 'low' }
   return undefined
 }
 
-async function streamOpenAI({ apiKey, model }, system, history, onDelta, signal) {
+async function streamOpenAI({ apiKey, model }, system, history, onDelta, signal, options) {
   const openai = new OpenAI({ apiKey, maxRetries: 0 })
   const request = async (reasoning) => {
     const stream = await openai.responses.create(
       {
         model,
-        input: [{ role: 'developer', content: system }, ...chatMessages(history)],
+        input: [
+          { role: 'developer', content: system },
+          ...chatMessages(history, ({ content, image }) => ({
+            content: [
+              { type: 'input_text', text: content },
+              {
+                type: 'input_image',
+                image_url: `data:${image.mimeType};base64,${image.data}`,
+                detail: 'high'
+              }
+            ]
+          }))
+        ],
         ...(reasoning ? { reasoning } : {}),
-        max_output_tokens: MAX_ANSWER_TOKENS,
+        max_output_tokens: options.maxTokens,
         stream: true
       },
       { signal }
@@ -117,7 +164,7 @@ async function streamOpenAI({ apiKey, model }, system, history, onDelta, signal)
     }
     return text
   }
-  const reasoning = openaiReasoning(model)
+  const reasoning = openaiReasoning(model, options.thinks)
   try {
     return await request(reasoning)
   } catch (error) {
@@ -127,25 +174,43 @@ async function streamOpenAI({ apiKey, model }, system, history, onDelta, signal)
   }
 }
 
-async function streamClaude({ apiKey, model }, system, history, onDelta, signal) {
+async function streamClaude({ apiKey, model }, system, history, onDelta, signal, options) {
   const anthropic = new Anthropic({ apiKey, maxRetries: 0 })
   const stream = anthropic.messages.stream(
-    { model, max_tokens: MAX_ANSWER_TOKENS, system, messages: chatMessages(history) },
+    {
+      model,
+      max_tokens: options.maxTokens,
+      system,
+      messages: chatMessages(history, ({ content, image }) => ({
+        content: [
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: image.mimeType, data: image.data }
+          },
+          { type: 'text', text: content }
+        ]
+      }))
+    },
     { signal }
   )
   stream.on('text', (delta) => onDelta(delta))
   return stream.finalText()
 }
 
-async function streamGemini({ apiKey, model }, system, history, onDelta, signal) {
+async function streamGemini({ apiKey, model }, system, history, onDelta, signal, options) {
   const gemini = new GoogleGenAI({ apiKey })
   const stream = await gemini.models.generateContentStream({
     model,
     contents: history.map((message) => ({
       role: message.role === 'user' ? 'user' : 'model',
-      parts: [{ text: message.content }]
+      parts: [
+        ...(message.image
+          ? [{ inlineData: { mimeType: message.image.mimeType, data: message.image.data } }]
+          : []),
+        { text: message.content }
+      ]
     })),
-    config: { systemInstruction: system, maxOutputTokens: MAX_ANSWER_TOKENS, abortSignal: signal }
+    config: { systemInstruction: system, maxOutputTokens: options.maxTokens, abortSignal: signal }
   })
   let text = ''
   for await (const chunk of stream) {
@@ -163,12 +228,19 @@ async function callOllama({ model, url }, system, history, onDelta, signal) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model,
-      messages: [{ role: 'system', content: system }, ...chatMessages(history)],
+      messages: [
+        { role: 'system', content: system },
+        ...chatMessages(history, ({ content, image }) => ({ content, images: [image.data] }))
+      ],
       stream: false
     }),
     signal
   })
-  if (!response.ok) throw new Error(`Ollama HTTP error! status: ${response.status}`)
+  if (!response.ok) {
+    throw Object.assign(new Error(`Ollama HTTP error! status: ${response.status}`), {
+      status: response.status
+    })
+  }
   const text = (await response.json())?.message?.content || ''
   if (text) onDelta(text)
   return text
@@ -198,7 +270,8 @@ export async function generateMeetingHelp(
   onAnswerDelta,
   signal,
   onProviderStatus,
-  recentTranscript = ''
+  recentTranscript = '',
+  onFailure
 ) {
   const sourceContext = localExcerpts.length
     ? `\n\nTrechos locais relevantes:\n${localExcerpts
@@ -218,14 +291,16 @@ export async function generateMeetingHelp(
     conversationHistory = conversationHistory.slice(-20)
   }
 
-  const plan = await getAgentPlan()
+  const forgetQuestion = () => {
+    if (conversationHistory.at(-1)?.content === message) conversationHistory.pop()
+  }
+  const plan = serviceHealth.order(await getAgentPlan())
   if (!plan.length) {
-    conversationHistory.pop()
-    onProviderStatus?.(
-      'Nenhum provedor de IA configurado. Abra Configurações e adicione uma chave ou ative o Ollama.'
-    )
+    forgetQuestion()
+    onFailure?.(NO_PROVIDER.text)
     return
   }
+  const problems = []
 
   const system = dynamicSystemInstruction || 'Act as a meeting copilot.'
   // The model chosen in the setup screen goes first; the other configured providers are the fallback.
@@ -245,25 +320,94 @@ export async function generateMeetingHelp(
           system,
           conversationHistory,
           (delta) => onAnswerDelta?.(delta, label),
-          attemptSignal
+          attemptSignal,
+          { maxTokens: MAX_ANSWER_TOKENS }
         )
       ).trim()
       if (!text) throw new Error(`${label} returned an empty response.`)
+      serviceHealth.reportProvider(target.provider, null)
       conversationHistory.push({ role: 'model', content: text })
       onAnswerReady(text, label)
       return
     } catch (error) {
       if (signal?.aborted) return
-      const details = describeProviderError(error)
-      logRuntimeEvent('provider_failure', { provider: label, ...details })
-      console.warn(`[AI Service] ${label} failed: ${error.message}`)
-      onProviderStatus?.(
-        next
-          ? `${PROVIDERS[target.provider].short} falhou (${details.status || details.name}); tentando ${providerLabel(next)}…`
-          : 'Nenhum provedor respondeu. Verifique as chaves em Configurações e a conexão.'
-      )
+      problems.push(noteFailure(target, error, 'provider_failure'))
+      if (next) {
+        onProviderStatus?.(
+          `${PROVIDERS[target.provider].short} falhou; tentando ${providerLabel(next)}…`
+        )
+      }
     }
   }
+  forgetQuestion()
+  onFailure?.(combinedFailure(problems).message)
+}
+
+/**
+ * One question to the configured providers, in order, outside the meeting's conversation history.
+ * @returns {Promise<{text: string, provider: string}>}
+ */
+async function askProviders(
+  { system, message, image, signal, onStatus, onAttempt, onDelta },
+  { options, timeoutFor, purpose }
+) {
+  const plan = serviceHealth.order(await getAgentPlan())
+  if (!plan.length) throw combinedFailure([NO_PROVIDER])
+  const problems = []
+  for (const target of plan) {
+    signal.throwIfAborted()
+    const label = providerLabel(target)
+    onStatus?.(`Consultando ${label}…`)
+    onAttempt?.()
+    try {
+      const text = (
+        await providerCalls[target.provider](
+          target,
+          system,
+          [{ role: 'user', content: message, image }],
+          onDelta,
+          AbortSignal.any([signal, AbortSignal.timeout(timeoutFor(target))]),
+          options
+        )
+      ).trim()
+      if (!text) throw new Error(`${label} returned an empty response.`)
+      serviceHealth.reportProvider(target.provider, null)
+      return { text, provider: label }
+    } catch (error) {
+      signal.throwIfAborted()
+      problems.push(noteFailure(target, error, `${purpose}_provider_failure`))
+    }
+  }
+  throw combinedFailure(problems, { hasImage: Boolean(image) })
+}
+
+/** Answers what is in a screenshot (partner mode). */
+export function answerFromScreen(request) {
+  return askProviders(request, {
+    options: { maxTokens: MAX_PARTNER_TOKENS, thinks: true },
+    timeoutFor: () => PARTNER_TIMEOUT_MS,
+    purpose: 'partner'
+  })
+}
+
+/** Adds to a meeting answer, under the meeting's own instructions plus the given rules. */
+export function askMeetingComplement(request, rules) {
+  return askProviders(
+    { ...request, system: `${dynamicSystemInstruction}\n${rules}` },
+    {
+      options: { maxTokens: MAX_ANSWER_TOKENS },
+      timeoutFor: ({ provider }) => (provider === 'ollama' ? OLLAMA_TIMEOUT_MS : CLOUD_TIMEOUT_MS),
+      purpose: 'complement'
+    }
+  )
+}
+
+/** Keeps the complement with its answer, for the next questions and the saved meeting. */
+export function addComplementToHistory(answer, complement) {
+  const message = conversationHistory.findLast(
+    ({ role, content }) => role === 'model' && content === answer
+  )
+  if (message) message.content += `\n\n**Complemento do Obsidian:** ${complement}`
 }
 
 /**

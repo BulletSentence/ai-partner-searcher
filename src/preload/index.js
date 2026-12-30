@@ -21,6 +21,16 @@ const api = {
     ipcRenderer.on('on-ai-answer-start', (_event, value) => callback(value)),
   onAiAnswerDelta: (callback) =>
     ipcRenderer.on('on-ai-answer-delta', (_event, value) => callback(value)),
+  onAiAnswerError: (callback) =>
+    ipcRenderer.on('on-ai-answer-error', (_event, message) => callback(message)),
+  checkServices: (options) => ipcRenderer.invoke('check-services', options),
+  onServiceHealth: (callback) => {
+    const listener = (_event, state) => callback(state)
+    ipcRenderer.on('service-health', listener)
+    return () => ipcRenderer.removeListener('service-health', listener)
+  },
+  onAiComplement: (callback) =>
+    ipcRenderer.on('on-ai-complement', (_event, value) => callback(value)),
   onAiAnswerStatus: (callback) =>
     ipcRenderer.on('on-ai-answer-status', (_event, value) => callback(value)),
   startMeeting: (data) => ipcRenderer.send('start-meeting', data),
@@ -31,6 +41,27 @@ const api = {
   setTranscriptCollapsed: (collapsed) => ipcRenderer.send('set-transcript-collapsed', collapsed),
   retryLastMeetingQuestion: () => ipcRenderer.send('retry-last-meeting-question'),
   setKnowledgeSourceFilter: (source) => ipcRenderer.send('set-knowledge-source-filter', source),
+  setView: (view) => ipcRenderer.invoke('set-view', view),
+  pressHub: () => ipcRenderer.send('hub-press'),
+  startHubDrag: () => ipcRenderer.send('hub-drag-start'),
+  moveHubDrag: () => ipcRenderer.send('hub-drag-move'),
+  endHubDrag: () => ipcRenderer.send('hub-drag-end'),
+  onHubState: (callback) => {
+    const listener = (_event, state) => callback(state)
+    ipcRenderer.on('hub-state', listener)
+    return () => ipcRenderer.removeListener('hub-state', listener)
+  },
+  startPartner: (options) => ipcRenderer.send('partner-start', options),
+  stopPartner: () => ipcRenderer.send('partner-stop'),
+  lookWithPartner: (question = '') => ipcRenderer.send('partner-look', question),
+  setPartnerPaused: (paused) => ipcRenderer.send('partner-pause', paused),
+  setPartnerContext: (context) => ipcRenderer.send('partner-context', context),
+  setPartnerInterval: (seconds) => ipcRenderer.send('partner-interval', seconds),
+  onPartnerEvent: (callback) => {
+    const listener = (_event, value) => callback(value)
+    ipcRenderer.on('partner-event', listener)
+    return () => ipcRenderer.removeListener('partner-event', listener)
+  },
   minimize: () => ipcRenderer.send('minimize-window'),
   close: () => ipcRenderer.send('close-window'),
   onWindowLockChange: (cb) => ipcRenderer.on('window-unlocked', (_e, val) => cb(val)),
@@ -49,7 +80,8 @@ const api = {
   getAudioOutputs: () => ipcRenderer.invoke('get-audio-outputs'),
   getTranscriptionModels: () => ipcRenderer.invoke('get-transcription-models'),
   getTranscriberStatus: () => ipcRenderer.invoke('get-transcriber-status'),
-  selectFolders: (multiple = false) => ipcRenderer.invoke('select-folders', { multiple }),
+  selectFolders: (multiple = false, limit) =>
+    ipcRenderer.invoke('select-folders', { multiple, limit }),
   prepareKnowledgeSources: (data) => ipcRenderer.invoke('prepare-knowledge-sources', data),
   cancelKnowledgeSources: () => ipcRenderer.send('cancel-knowledge-sources'),
   onKnowledgeProgress: (callback) => {
