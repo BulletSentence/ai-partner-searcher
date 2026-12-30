@@ -117,7 +117,15 @@ Clique em **Configurações**, na barra de cima da tela inicial, e cole a chave 
 - O modelo inicial de cada provedor é o mais rápido da família (por exemplo, Haiku no Claude e Flash no Gemini), porque a resposta precisa chegar durante a conversa. Dá para trocar em **Configurações** ou no campo **Modelo do agente** da tela inicial.
 - O Ollama local é ativado na mesma janela: informe o endereço (padrão `http://localhost:11434`) e clique em **Detectar modelos**.
 
-O modelo escolhido em **Modelo do agente** responde primeiro. Se ele falhar ou demorar mais de 15 segundos (45 no Ollama, que pode estar carregando o modelo), o app tenta os outros provedores configurados, na ordem OpenAI, Claude, Gemini e Ollama.
+### Assinatura do Claude, sem chave de API
+
+Em **Configurações**, marque **Usar minha assinatura**. O app passa a perguntar pelo [Claude Code](https://code.claude.com/docs) instalado no computador, com a conta em que ele está conectado (`claude auth login`), e as respostas gastam o limite de uso dessa assinatura. O app não lê nem guarda o login. Serve para uso pessoal: cada pessoa usa a própria conta, e a Anthropic não permite que um aplicativo atenda outras pessoas com a assinatura de alguém. Se o Claude Code estiver em outro lugar, indique o caminho em `DATAWATCH_CLAUDE_PATH`.
+
+As perguntas vão sem ferramentas, sem as suas configurações do Claude Code e sem salvar a conversa.
+
+### Ordem e segurança
+
+O modelo escolhido em **Modelo do agente** responde primeiro. Se ele falhar ou demorar mais de 15 segundos (45 no Ollama, que pode estar carregando o modelo), o app tenta os outros provedores configurados, na ordem OpenAI, Claude, assinatura do Claude, Gemini e Ollama.
 
 **Segurança das chaves:** as chaves, os modelos escolhidos e o endereço do Ollama ficam num único arquivo (`ai-providers.bin`, na pasta de dados do app), criptografado com o chaveiro do sistema (Keychain no macOS, DPAPI no Windows, libsecret no Linux) pelo `safeStorage` do Electron. A chave é lida só no processo principal, no momento de chamar o provedor: a tela recebe apenas uma versão mascarada (`sk-…a1b2`). Sem criptografia disponível no sistema, o app recusa salvar a chave. As variáveis `OPENAI_API_KEY`, `GEMINI_API_KEY` e `ANTHROPIC_API_KEY` não são mais lidas.
 

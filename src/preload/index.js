@@ -73,6 +73,7 @@ const api = {
   selectAgentModel: (provider, model) =>
     ipcRenderer.invoke('ai-providers:select', { provider, model }),
   refreshAiModels: (id) => ipcRenderer.invoke('ai-providers:refresh', id),
+  configureClaudeCode: (options) => ipcRenderer.invoke('ai-providers:claude-code', options),
   configureOllama: (options) => ipcRenderer.invoke('ai-providers:ollama', options),
   getDefaultMeetingProfile: () => ipcRenderer.invoke('get-default-meeting-profile'),
   getMeetingSettings: () => ipcRenderer.invoke('get-meeting-settings'),

@@ -1,15 +1,18 @@
+import { listClaudeCodeModels } from './claudeCode.js'
+
 // Which provider an API key belongs to, and which of its models can answer in a meeting.
 // Only plain HTTP calls here, so the logic can be tested without the SDKs or Electron.
 
 export const PROVIDERS = {
   openai: { label: 'OpenAI', short: 'OpenAI' },
   anthropic: { label: 'Claude (Anthropic)', short: 'Claude' },
+  claudeCode: { label: 'Claude pela assinatura', short: 'Claude (assinatura)' },
   gemini: { label: 'Gemini (Google)', short: 'Gemini' },
   ollama: { label: 'Ollama local', short: 'Ollama' }
 }
 
 // The order used when the chosen provider fails and the next one is tried.
-export const FALLBACK_ORDER = ['openai', 'anthropic', 'gemini', 'ollama']
+export const FALLBACK_ORDER = ['openai', 'anthropic', 'claudeCode', 'gemini', 'ollama']
 
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434'
 const LIST_TIMEOUT_MS = 10_000
@@ -121,6 +124,7 @@ export async function listModels(
       )
       .map((model) => model.name.replace(/^models\//, ''))
   }
+  if (provider === 'claudeCode') return listClaudeCodeModels({ timeoutMs })
   if (provider === 'ollama') {
     const base = String(url || DEFAULT_OLLAMA_URL).replace(/\/+$/, '')
     const body = await getJson(fetchImpl, `${base}/api/tags`, {}, label, timeoutMs)
@@ -133,6 +137,7 @@ export async function listModels(
 const PREFERRED = {
   openai: [/^gpt-6-luna$/, /^gpt-[\d.]+-mini$/, /^gpt-/],
   anthropic: [/haiku/, /sonnet/],
+  claudeCode: [/haiku/],
   gemini: [/flash(?!.*lite)/, /flash/],
   ollama: []
 }

@@ -1297,6 +1297,60 @@ function App() {
                 </p>
               </section>
 
+              {(() => {
+                const subscription = aiState.providers.find(({ id }) => id === 'claudeCode')
+                if (!subscription) return null
+                return (
+                  <section className="settings-section">
+                    <h4>Assinatura do Claude, sem chave de API</h4>
+                    <p>
+                      Responde pelo Claude Code instalado neste computador, com a conta em que ele
+                      está conectado. As respostas gastam o limite de uso dessa assinatura.
+                    </p>
+                    <label className="settings-check">
+                      <input
+                        type="checkbox"
+                        checked={subscription.enabled}
+                        disabled={Boolean(providerBusy)}
+                        onChange={(event) =>
+                          runProviderAction(
+                            'claudeCode',
+                            () => window.api.configureClaudeCode({ enabled: event.target.checked }),
+                            event.target.checked
+                              ? 'Assinatura do Claude conectada.'
+                              : 'Assinatura do Claude desativada.'
+                          )
+                        }
+                      />
+                      {providerBusy === 'claudeCode' ? 'Verificando…' : 'Usar minha assinatura'}
+                    </label>
+                    {subscription.configured && (
+                      <div className="provider-controls">
+                        <select
+                          aria-label="Modelo da assinatura do Claude"
+                          value={subscription.model}
+                          onChange={(event) =>
+                            runProviderAction('select', () =>
+                              window.api.selectAgentModel('claudeCode', event.target.value)
+                            )
+                          }
+                          style={inputStyle}
+                        >
+                          {subscription.models.map((model) => (
+                            <option key={model} value={model}>
+                              {model}
+                            </option>
+                          ))}
+                        </select>
+                        {subscription.id === aiState.primary && (
+                          <span className="provider-tag">Em uso</span>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })()}
+
               <section className="settings-section">
                 <h4>Adicionar chave de API</h4>
                 <p>
@@ -1346,7 +1400,7 @@ function App() {
               <section className="settings-section">
                 <h4>Provedores</h4>
                 {aiState.providers
-                  .filter((provider) => provider.id !== 'ollama')
+                  .filter((provider) => !['ollama', 'claudeCode'].includes(provider.id))
                   .map((provider) => (
                     <div key={provider.id} className="provider-row">
                       <div className="provider-info">
@@ -1944,7 +1998,7 @@ function App() {
                                 .join(', ')}.`
                             : ''
                         }`
-                      : 'Adicione uma chave de API ou ative o Ollama para o copiloto responder.'}
+                      : 'Adicione uma chave de API, ative a assinatura do Claude ou o Ollama para o copiloto responder.'}
                   </span>
                   <button type="button" style={folderButtonStyle} onClick={openSettings}>
                     Configurar provedores

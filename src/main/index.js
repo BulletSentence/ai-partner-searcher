@@ -86,6 +86,7 @@ import {
 import { buildVocabulary, selectPromptTerms } from './vocabularyService'
 import {
   addProviderKey,
+  configureClaudeCode,
   configureOllama,
   getAgentPlan,
   getProviderState,
@@ -1030,6 +1031,9 @@ ipcMain.handle('ai-providers:select', (_event, { provider, model } = {}) =>
 )
 ipcMain.handle('ai-providers:refresh', (_event, id) =>
   providerAction(() => refreshProviderModels(id))
+)
+ipcMain.handle('ai-providers:claude-code', (_event, options) =>
+  providerAction(() => configureClaudeCode(options))
 )
 ipcMain.handle('ai-providers:ollama', (_event, options) =>
   providerAction(() => configureOllama(options))
