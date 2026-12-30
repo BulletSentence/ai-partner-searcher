@@ -14,6 +14,20 @@ export function classifyProviderError(error, { provider, model = '' }) {
   const kindName = `${error?.name} ${error?.constructor?.name}`
   const result = (kind, text) => ({ kind, text, lasting: LASTING.has(kind) })
 
+  if (provider === 'claudeCode') {
+    if (error?.code === 'CLAUDE_CODE_MISSING') {
+      return result('auth', 'Não encontrei o Claude Code neste computador.')
+    }
+    if (status === 401 || status === 403 || /not logged in|\/login|oauth token/i.test(message)) {
+      return result(
+        'auth',
+        'O login da assinatura do Claude expirou. No terminal, rode: claude auth login'
+      )
+    }
+    if (/hit your .*limit|usage limit|limit reached/i.test(message)) {
+      return result('quota', 'O limite de uso da sua assinatura do Claude acabou por enquanto.')
+    }
+  }
   // Gemini answers 400, not 401, to a key it does not know.
   if (status === 401 || status === 403 || /api key not valid|api_key_invalid/i.test(message)) {
     return result('auth', `${name} recusou a chave de API. Troque a chave em Configurações.`)
@@ -48,7 +62,7 @@ export function classifyProviderError(error, { provider, model = '' }) {
 
 export const NO_PROVIDER = {
   kind: 'none',
-  text: 'Nenhum provedor de IA configurado. Adicione uma chave ou ative o Ollama em Configurações.',
+  text: 'Nenhum provedor de IA configurado. Adicione uma chave, ative a assinatura do Claude ou o Ollama em Configurações.',
   lasting: true
 }
 

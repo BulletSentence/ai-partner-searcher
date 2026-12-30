@@ -1,6 +1,7 @@
 import {
   app,
   shell,
+  clipboard,
   BrowserWindow,
   ipcMain,
   globalShortcut,
@@ -44,6 +45,9 @@ import {
 } from './aiService'
 import { captureScreenAndExtractText, captureScreenForPartner } from './screenCapture'
 import { attachWindowViews, initialHubBounds, isHubView } from './windowViews'
+import { createShortcuts } from './shortcuts'
+import { createFocusKeeper } from './windowFocus'
+import { createMenuBarIcon } from './menuBar'
 import { createPartnerSession, partnerInstructions } from './partnerSession'
 import {
   createMeetingRecorder,
@@ -86,6 +90,7 @@ import {
 import { buildVocabulary, selectPromptTerms } from './vocabularyService'
 import {
   addProviderKey,
+  configureClaudeCode,
   configureOllama,
   getAgentPlan,
   getProviderState,
@@ -387,6 +392,71 @@ async function generateMeetingAnswer(questionText) {
 // The choice is not saved, so every launch starts protected again.
 const CONTENT_PROTECTION = true
 
+/** The print shortcut: the partner looks at the screen; in a meeting, its text becomes a question. */
+async function captureFromShortcut() {
+  if (partnerSession) {
+    partnerSession.lookNow()
+    return
+  }
+  // Outside the two modes nobody would see the answer.
+  if (!currentMeetingData) return
+  console.log('[OCR] Screen Capture and OCR starting...')
+  const startTime = Date.now()
+
+  const extractedText = await captureScreenAndExtractText()
+
+  const latency = Date.now() - startTime
+  console.log(`[OCR] Screen Capture and OCR completed in ${latency}ms`)
+
+  if (extractedText) {
+    console.log(`[OCR Context] Detected text (length: ${extractedText.length})`)
+
+    generateMeetingAnswer(correctTerminology(extractedText))
+  } else {
+    console.log('[OCR] No text extracted from primary screen.')
+  }
+}
+
+/** A window hidden with the keyboard would keep it from the program in use. */
+function hideWindow() {
+  if (mainWindow.isFocused()) windowFocus.release()
+  mainWindow.hide()
+}
+
+/** Hides the window, whatever it is showing, or brings it back without taking the focus. */
+function toggleWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  else if (mainWindow.isVisible()) hideWindow()
+  else mainWindow.showInactive()
+}
+
+const windowFocus = createFocusKeeper(() => mainWindow)
+
+ipcMain.on('focus:hold', () => windowFocus.hold())
+ipcMain.on('focus:release', () => windowFocus.release())
+// The page may only use the clipboard while it has the focus, which it normally does not.
+ipcMain.handle('copy-text', (_event, text) => clipboard.writeText(String(text ?? '')))
+
+const shortcuts = createShortcuts({
+  registry: globalShortcut,
+  actions: {
+    capture: () => captureFromShortcut(),
+    toggle: () => toggleWindow(),
+    focus: () => {
+      if (windowFocus.toggle()) mainWindow.webContents.send('focus-taken')
+    }
+  },
+  isMac: process.platform === 'darwin'
+})
+
+ipcMain.handle('shortcuts:get', () => shortcuts.get())
+ipcMain.handle('shortcuts:set', (_event, { id, accelerator } = {}) => {
+  const error = shortcuts.set(id, accelerator)
+  return { error, shortcuts: shortcuts.get() }
+})
+ipcMain.on('shortcuts:suspend', (_event, suspended) => shortcuts.suspend(suspended === true))
+
 function createWindow() {
   // The app opens as the floating hub; windowViews.js gives the window its shape in each mode.
   mainWindow = new BrowserWindow({
@@ -400,6 +470,10 @@ function createWindow() {
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
+    // Clicks work without taking the focus from the program in use; see windowFocus.js. On the Mac
+    // only a panel can also take the keyboard without bringing the whole app to the front.
+    focusable: false,
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     resizable: false,
     icon,
     webPreferences: {
@@ -409,6 +483,7 @@ function createWindow() {
   })
 
   mainWindow.setContentProtection(CONTENT_PROTECTION)
+  mainWindow.on('blur', () => windowFocus.onBlur())
   attachWindowViews(mainWindow, (view) => {
     if (view !== 'partner') stopPartner()
   })
@@ -435,32 +510,8 @@ function createWindow() {
     )
   }
 
-  // OCR screen grab hotkey (Ctrl+Shift+S)
-  globalShortcut.register('CommandOrControl+Shift+S', async () => {
-    // In partner mode the same shortcut asks for a look at the screen right away.
-    if (partnerSession) {
-      partnerSession.lookNow()
-      return
-    }
-    console.log('[OCR] Screen Capture and OCR starting...')
-    const startTime = Date.now()
-
-    const extractedText = await captureScreenAndExtractText()
-
-    const latency = Date.now() - startTime
-    console.log(`[OCR] Screen Capture and OCR completed in ${latency}ms`)
-
-    if (extractedText) {
-      console.log(`[OCR Context] Detected text (length: ${extractedText.length})`)
-
-      generateMeetingAnswer(correctTerminology(extractedText))
-    } else {
-      console.log('[OCR] No text extracted from primary screen.')
-    }
-  })
-
   mainWindow.on('ready-to-show', () => {
-    if (mainWindow) mainWindow.show()
+    if (mainWindow) mainWindow.showInactive()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -761,7 +812,8 @@ ipcMain.handle('check-services', async (_event, { usesObsidian, ...folders } = {
 
 // IPC: Minimize Window
 ipcMain.on('minimize-window', () => {
-  if (mainWindow) mainWindow.minimize()
+  // With no Dock or taskbar button to come back from, the menu bar icon and the shortcut do it.
+  if (mainWindow) hideWindow()
 })
 
 // IPC: Close Window
@@ -935,12 +987,20 @@ ipcMain.on('native-audio-capture-error', (_event, message) => {
 
 // Native folder pickers used by the initial setup form.
 ipcMain.handle('select-folders', async (_event, { multiple = false, limit = 2, title } = {}) => {
+  // The system's window needs the keyboard and the app in front; afterwards both are given back.
+  windowFocus.hold()
+  if (process.platform === 'darwin') app.focus({ steal: true })
   const result = await dialog.showOpenDialog(mainWindow, {
     title:
       title ||
       (multiple ? `Selecione até ${limit} pastas de projeto` : 'Selecione a pasta do Obsidian'),
     properties: ['openDirectory', ...(multiple ? ['multiSelections'] : [])]
   })
+  windowFocus.release()
+  if (process.platform === 'darwin') {
+    app.hide()
+    mainWindow?.showInactive()
+  }
 
   return {
     canceled: result.canceled,
@@ -1031,6 +1091,9 @@ ipcMain.handle('ai-providers:select', (_event, { provider, model } = {}) =>
 ipcMain.handle('ai-providers:refresh', (_event, id) =>
   providerAction(() => refreshProviderModels(id))
 )
+ipcMain.handle('ai-providers:claude-code', (_event, options) =>
+  providerAction(() => configureClaudeCode(options))
+)
 ipcMain.handle('ai-providers:ollama', (_event, options) =>
   providerAction(() => configureOllama(options))
 )
@@ -1090,6 +1153,7 @@ ipcMain.handle('get-default-meeting-profile', () => ({
 ipcMain.handle('get-meeting-settings', () => getMeetingSettings())
 ipcMain.handle('save-meeting-settings', async (_event, settings) => {
   await saveMeetingSettings(settings)
+  windowFocus.setEnabled(settings?.keepOtherAppFocused !== false)
   return true
 })
 
@@ -1111,10 +1175,27 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
+  // The installed app is born without a Dock icon (LSUIElement); this does the same in development.
+  if (process.platform === 'darwin') app.setActivationPolicy('accessory')
   createWindow()
+  createMenuBarIcon({
+    isWindowVisible: () => Boolean(mainWindow?.isVisible()),
+    onToggle: toggleWindow,
+    onQuit: () => app.quit()
+  })
+  getMeetingSettings().then((settings) => {
+    windowFocus.setEnabled(settings.keepOtherAppFocused !== false)
+    shortcuts.load({
+      capture: settings.shortcutCapture,
+      toggle: settings.shortcutToggle,
+      focus: settings.shortcutFocus
+    })
+  })
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // Opening the app again also brings back a hidden window.
+    else if (mainWindow && !mainWindow.isVisible()) mainWindow.showInactive()
   })
 })
 

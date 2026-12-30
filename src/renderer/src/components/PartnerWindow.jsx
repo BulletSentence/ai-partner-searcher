@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { contextSummary } from '../contextSources'
 import HealthNotice from './HealthNotice'
 import PartnerContext from './PartnerContext'
+import ShortcutSettings from './ShortcutSettings'
 
 // 0 is manual: no automatic prints (see partnerSession.js in the main process).
 const MANUAL = 0
@@ -14,7 +15,7 @@ function CopyButton({ getText }) {
   const [label, setLabel] = useState('Copiar')
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(getText())
+      await window.api.copyText(getText())
       setLabel('Copiado')
     } catch {
       setLabel('Não copiou')
@@ -54,6 +55,7 @@ function PartnerWindow({
   language,
   context,
   onContextChange,
+  onShortcutsSaved,
   providerLabel,
   onIntervalChange,
   health,
@@ -68,7 +70,10 @@ function PartnerWindow({
   const [draft, setDraft] = useState(null)
   const [isPaused, setIsPaused] = useState(false)
   const [question, setQuestion] = useState('')
-  const [isContextOpen, setIsContextOpen] = useState(false)
+  // Which panel takes the place of the answers: 'context', 'shortcuts' or none.
+  const [panel, setPanel] = useState(null)
+  const isContextOpen = panel === 'context'
+  const togglePanel = (name) => setPanel((current) => (current === name ? null : name))
   // Whether each source is being prepared, ready or failing, as the main process reports it.
   const [sourceStates, setSourceStates] = useState({})
   const optionsRef = useRef({ intervalSeconds: interval, language, context })
@@ -131,6 +136,15 @@ function PartnerWindow({
         <span className="bar-title drag-handle" title="Arraste para mover a janela">
           Modo parceiro
         </span>
+        <button
+          type="button"
+          className="topbar-text-button"
+          aria-expanded={panel === 'shortcuts'}
+          title="Teclas para tirar print e para ocultar ou mostrar a janela"
+          onClick={() => togglePanel('shortcuts')}
+        >
+          Atalhos
+        </button>
         <button type="button" className="topbar-text-button" onClick={onHome}>
           Início
         </button>
@@ -161,7 +175,7 @@ function PartnerWindow({
         <button
           type="button"
           onClick={() => window.api.lookWithPartner()}
-          title="Tirar um print e responder agora (Ctrl/Cmd+Shift+S)"
+          title="Tirar um print e responder agora; as teclas estão em Atalhos"
         >
           Tirar print
         </button>
@@ -187,7 +201,7 @@ function PartnerWindow({
         </label>
         <button
           type="button"
-          onClick={() => setIsContextOpen(!isContextOpen)}
+          onClick={() => togglePanel('context')}
           aria-expanded={isContextOpen}
           title="Pastas de projeto e Obsidian em que o parceiro pode buscar"
         >
@@ -225,11 +239,22 @@ function PartnerWindow({
           context={context}
           states={sourceStates}
           onChange={onContextChange}
-          onClose={() => setIsContextOpen(false)}
+          onClose={() => setPanel(null)}
         />
       )}
+      {panel === 'shortcuts' && (
+        <section className="partner-context" aria-label="Atalhos">
+          <div className="partner-context-header">
+            <h3>Atalhos</h3>
+            <button type="button" className="modal-button" onClick={() => setPanel(null)}>
+              Fechar
+            </button>
+          </div>
+          <ShortcutSettings onSaved={onShortcutsSaved} />
+        </section>
+      )}
 
-      <div className="partner-answers markdown-content" hidden={isContextOpen}>
+      <div className="partner-answers markdown-content" hidden={panel !== null}>
         {current ? (
           <>
             {current.question && <div className="answer-question">{current.question}</div>}
@@ -277,6 +302,7 @@ function PartnerWindow({
       <form className="partner-ask" onSubmit={ask}>
         <input
           aria-label="Pergunta sobre a tela"
+          data-question-field
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           placeholder="Pergunte sobre o que está na tela…"

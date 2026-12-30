@@ -10,11 +10,16 @@ import {
   pickDefaultModel
 } from './aiProviders.js'
 
-const CLOUD = ['openai', 'anthropic', 'gemini']
+const CLOUD = ['openai', 'anthropic', 'claudeCode', 'gemini']
+/** Turned on and off instead of having a key. */
+const KEYLESS = ['ollama', 'claudeCode']
 
 function emptyState() {
   return {
-    providers: { ollama: { enabled: false, url: DEFAULT_OLLAMA_URL, models: [], model: '' } },
+    providers: {
+      ollama: { enabled: false, url: DEFAULT_OLLAMA_URL, models: [], model: '' },
+      claudeCode: { enabled: false, models: [], model: '' }
+    },
     primary: null
   }
 }
@@ -60,7 +65,7 @@ export function createProviderStore({
   function configured(current, id) {
     const entry = current.providers[id]
     if (!entry) return false
-    return id === 'ollama'
+    return KEYLESS.includes(id)
       ? entry.enabled && Boolean(entry.model)
       : Boolean(entry.apiKey && entry.model)
   }
@@ -87,9 +92,8 @@ export function createProviderStore({
           hint: entry.hint || '',
           models: entry.models || [],
           model: entry.model || '',
-          ...(id === 'ollama'
-            ? { enabled: Boolean(entry.enabled), url: entry.url || DEFAULT_OLLAMA_URL }
-            : {})
+          ...(KEYLESS.includes(id) ? { enabled: Boolean(entry.enabled) } : {}),
+          ...(id === 'ollama' ? { url: entry.url || DEFAULT_OLLAMA_URL } : {})
         }
       })
     }
@@ -127,7 +131,7 @@ export function createProviderStore({
 
   async function removeProvider(id) {
     const current = await load()
-    if (id === 'ollama') current.providers.ollama = { ...current.providers.ollama, enabled: false }
+    if (KEYLESS.includes(id)) current.providers[id] = { ...current.providers[id], enabled: false }
     else delete current.providers[id]
     repairPrimary(current)
     await save()
@@ -178,6 +182,21 @@ export function createProviderStore({
     if (error) throw new Error(error)
   }
 
+  /** Turns the Claude subscription on or off. On, it answers first and the keys become the reserve. */
+  async function configureClaudeCode({ enabled } = {}) {
+    const current = await load()
+    const entry = current.providers.claudeCode
+    if (enabled) {
+      // Throws, leaving everything as it was, when Claude Code is missing or signed out.
+      entry.models = await listModels('claudeCode')
+      entry.model = pickDefaultModel('claudeCode', entry.models, entry.model)
+      current.primary = 'claudeCode'
+    }
+    entry.enabled = Boolean(enabled)
+    repairPrimary(current)
+    await save()
+  }
+
   /** Only for the main process: the providers to try, the chosen one first, with their secrets. */
   async function getAgentPlan() {
     const current = await load()
@@ -205,6 +224,7 @@ export function createProviderStore({
     selectModel,
     refreshModels,
     configureOllama,
+    configureClaudeCode,
     getAgentPlan,
     isCloud: (id) => CLOUD.includes(id)
   }

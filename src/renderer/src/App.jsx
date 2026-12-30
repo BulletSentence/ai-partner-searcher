@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import HealthNotice from './components/HealthNotice'
 import Hub from './components/Hub'
+import ShortcutSettings from './components/ShortcutSettings'
 import PartnerWindow from './components/PartnerWindow'
 
 function withoutDeleted(sessions, deleted) {
@@ -109,6 +110,8 @@ function App() {
     backgroundOpacity: 62,
     // Partner mode: seconds between two prints of the screen; 0 is manual.
     partnerInterval: 15,
+    // Clicking the window leaves the keyboard with the program in use.
+    keepOtherAppFocused: true,
     // Its optional sources, each on or off by itself. An empty vault means the meeting's vault.
     partnerUseProjects: false,
     partnerProjectPaths: '',
@@ -813,6 +816,14 @@ function App() {
     closeSettingsRef.current = closeSettings
   })
 
+  const saveShortcuts = ({ capture, toggle, focus }) =>
+    setFormData((current) => ({
+      ...current,
+      shortcutCapture: capture,
+      shortcutToggle: toggle,
+      shortcutFocus: focus
+    }))
+
   // The meeting waiting for confirmation in the delete modal.
   const [pendingDelete, setPendingDelete] = useState(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -977,6 +988,7 @@ function App() {
           setFormData((current) => ({ ...current, partnerInterval }))
         }
         health={health}
+        onShortcutsSaved={saveShortcuts}
         isCheckingHealth={isCheckingHealth}
         onCheckHealth={checkServices}
         onSettings={() => openSettingsFrom('partner')}
@@ -1298,6 +1310,78 @@ function App() {
               </section>
 
               <section className="settings-section">
+                <h4>Foco e atalhos</h4>
+                <label className="settings-check">
+                  <input
+                    type="checkbox"
+                    checked={formData.keepOtherAppFocused}
+                    onChange={(event) =>
+                      setFormData((current) => ({
+                        ...current,
+                        keepOtherAppFocused: event.target.checked
+                      }))
+                    }
+                  />
+                  Clicar no DataWatch sem tirar o foco do outro programa
+                </label>
+                <ShortcutSettings onSaved={saveShortcuts} />
+              </section>
+
+              {(() => {
+                const subscription = aiState.providers.find(({ id }) => id === 'claudeCode')
+                if (!subscription) return null
+                return (
+                  <section className="settings-section">
+                    <h4>Assinatura do Claude, sem chave de API</h4>
+                    <p>
+                      Responde pelo Claude Code instalado neste computador, com a conta em que ele
+                      está conectado. As respostas gastam o limite de uso dessa assinatura.
+                    </p>
+                    <label className="settings-check">
+                      <input
+                        type="checkbox"
+                        checked={subscription.enabled}
+                        disabled={Boolean(providerBusy)}
+                        onChange={(event) =>
+                          runProviderAction(
+                            'claudeCode',
+                            () => window.api.configureClaudeCode({ enabled: event.target.checked }),
+                            event.target.checked
+                              ? 'Assinatura do Claude conectada.'
+                              : 'Assinatura do Claude desativada.'
+                          )
+                        }
+                      />
+                      {providerBusy === 'claudeCode' ? 'Verificando…' : 'Usar minha assinatura'}
+                    </label>
+                    {subscription.configured && (
+                      <div className="provider-controls">
+                        <select
+                          aria-label="Modelo da assinatura do Claude"
+                          value={subscription.model}
+                          onChange={(event) =>
+                            runProviderAction('select', () =>
+                              window.api.selectAgentModel('claudeCode', event.target.value)
+                            )
+                          }
+                          style={inputStyle}
+                        >
+                          {subscription.models.map((model) => (
+                            <option key={model} value={model}>
+                              {model}
+                            </option>
+                          ))}
+                        </select>
+                        {subscription.id === aiState.primary && (
+                          <span className="provider-tag">Em uso</span>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })()}
+
+              <section className="settings-section">
                 <h4>Adicionar chave de API</h4>
                 <p>
                   Cole uma chave da OpenAI, da Anthropic (Claude) ou do Google Gemini. O provedor é
@@ -1346,7 +1430,7 @@ function App() {
               <section className="settings-section">
                 <h4>Provedores</h4>
                 {aiState.providers
-                  .filter((provider) => provider.id !== 'ollama')
+                  .filter((provider) => !['ollama', 'claudeCode'].includes(provider.id))
                   .map((provider) => (
                     <div key={provider.id} className="provider-row">
                       <div className="provider-info">
@@ -1944,7 +2028,7 @@ function App() {
                                 .join(', ')}.`
                             : ''
                         }`
-                      : 'Adicione uma chave de API ou ative o Ollama para o copiloto responder.'}
+                      : 'Adicione uma chave de API, ative a assinatura do Claude ou o Ollama para o copiloto responder.'}
                   </span>
                   <button type="button" style={folderButtonStyle} onClick={openSettings}>
                     Configurar provedores
@@ -2919,6 +3003,7 @@ function App() {
                 <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
                   <input
                     aria-label="Pergunta manual"
+                    data-question-field
                     value={manualQuestion}
                     onChange={(event) => setManualQuestion(event.target.value)}
                     onKeyDown={(event) => {

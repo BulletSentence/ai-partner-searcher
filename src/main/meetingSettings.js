@@ -24,7 +24,11 @@ const allowedFields = [
   'partnerUseProjects',
   'partnerProjectPaths',
   'partnerUseObsidian',
-  'partnerVaultPath'
+  'partnerVaultPath',
+  'shortcutCapture',
+  'shortcutToggle',
+  'shortcutFocus',
+  'keepOtherAppFocused'
 ]
 
 function getSettingsPath() {

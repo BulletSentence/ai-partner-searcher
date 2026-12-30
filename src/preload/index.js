@@ -23,6 +23,13 @@ const api = {
     ipcRenderer.on('on-ai-answer-delta', (_event, value) => callback(value)),
   onAiAnswerError: (callback) =>
     ipcRenderer.on('on-ai-answer-error', (_event, message) => callback(message)),
+  holdFocus: () => ipcRenderer.send('focus:hold'),
+  releaseFocus: () => ipcRenderer.send('focus:release'),
+  onFocusTaken: (callback) => ipcRenderer.on('focus-taken', () => callback()),
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
+  getShortcuts: () => ipcRenderer.invoke('shortcuts:get'),
+  setShortcut: (id, accelerator) => ipcRenderer.invoke('shortcuts:set', { id, accelerator }),
+  suspendShortcuts: (suspended) => ipcRenderer.send('shortcuts:suspend', suspended),
   checkServices: (options) => ipcRenderer.invoke('check-services', options),
   onServiceHealth: (callback) => {
     const listener = (_event, state) => callback(state)
@@ -73,6 +80,7 @@ const api = {
   selectAgentModel: (provider, model) =>
     ipcRenderer.invoke('ai-providers:select', { provider, model }),
   refreshAiModels: (id) => ipcRenderer.invoke('ai-providers:refresh', id),
+  configureClaudeCode: (options) => ipcRenderer.invoke('ai-providers:claude-code', options),
   configureOllama: (options) => ipcRenderer.invoke('ai-providers:ollama', options),
   getDefaultMeetingProfile: () => ipcRenderer.invoke('get-default-meeting-profile'),
   getMeetingSettings: () => ipcRenderer.invoke('get-meeting-settings'),

@@ -4,6 +4,7 @@ import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import { describeProviderError, logRuntimeEvent } from './runtimeLogger'
 import { PROVIDERS } from './aiProviders.js'
+import { streamClaudeCode } from './claudeCode.js'
 import { getAgentPlan } from './providerSettings'
 import { NO_PROVIDER, classifyProviderError, createServiceHealth } from './serviceHealth.js'
 
@@ -249,6 +250,7 @@ async function callOllama({ model, url }, system, history, onDelta, signal) {
 const providerCalls = {
   openai: streamOpenAI,
   anthropic: streamClaude,
+  claudeCode: streamClaudeCode,
   gemini: streamGemini,
   ollama: callOllama
 }
