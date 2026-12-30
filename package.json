@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "DataWatch: local-first meeting copilot with live transcription and answers grounded in your notes",
   "main": "./out/main/index.js",
+  "desktopName": "com.datawatch.app.desktop",
   "author": "example.com",
   "homepage": "https://electron-vite.org",
   "scripts": {
@@ -11,8 +12,8 @@
     "lint": "eslint --cache .",
     "test": "node --experimental-default-type=module --test tests/*.test.js",
     "start": "electron-vite preview",
-    "dev": "electron-vite dev -- --no-sandbox",
-    "dev:node20": "ELECTRON_RUN_AS_NODE= npx --yes -p node@20 -c 'electron-vite dev -- --no-sandbox'",
+    "dev": "electron-vite dev -- --no-sandbox --ozone-platform=x11",
+    "dev:node20": "ELECTRON_RUN_AS_NODE= npx --yes -p node@20 -c 'electron-vite dev -- --no-sandbox --ozone-platform=x11'",
     "build": "electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
@@ -28,12 +29,14 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@google/genai": "^2.8.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "dbus-native": "^0.16.3",
     "dotenv": "^18.0.5",
     "openai": "^6.42.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
     "smol-toml": "^1.9.1",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "x11": "^4.5.0"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config": "^2.1.0",

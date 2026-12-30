@@ -39,7 +39,9 @@ function renderContentProtectionBadge(isProtected) {
       title={
         isProtected
           ? 'setContentProtection ativo: a janela fica oculta em compartilhamento de tela e capturas'
-          : 'setContentProtection desligado: a janela aparece em compartilhamento de tela e capturas'
+          : window.api.isLinux
+            ? 'O Linux não permite esconder uma janela: ela aparece em prints e para quem vê a sua tela. Compartilhe só a janela ou o monitor da apresentação.'
+            : 'setContentProtection desligado: a janela aparece em compartilhamento de tela e capturas'
       }
       style={{
         flex: '0 0 auto',
@@ -924,7 +926,7 @@ function App() {
           },
           {
             id: 'quit',
-            icon: '✕',
+            icon: '×',
             label: 'Encerrar e sair',
             description: 'Salva a gravação e fecha o DataWatch',
             minor: true,
@@ -963,7 +965,7 @@ function App() {
           },
           {
             id: 'quit',
-            icon: '✕',
+            icon: '×',
             label: 'Sair',
             description: 'Fechar o DataWatch',
             minor: true,
@@ -1091,7 +1093,8 @@ function App() {
             >
               Configurações
             </button>
-            {isContentProtected !== null && (
+            {window.api.isLinux && renderContentProtectionBadge(false)}
+            {isContentProtected !== null && !window.api.isLinux && (
               <button
                 type="button"
                 role="switch"
@@ -1171,7 +1174,7 @@ function App() {
                 padding: '2px 6px'
               }}
             >
-              ✕
+              ×
             </button>
           </div>
         </div>
@@ -2570,7 +2573,7 @@ function App() {
               e.target.style.transform = 'scale(1.0)'
             }}
           >
-            ▢
+            □
           </button>
           <button
             onClick={() => window.api.close()}
@@ -2595,7 +2598,7 @@ function App() {
               e.target.style.transform = 'scale(1.0)'
             }}
           >
-            ✕
+            ×
           </button>
         </div>
       </div>

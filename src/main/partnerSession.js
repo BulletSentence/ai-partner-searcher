@@ -97,7 +97,7 @@ export function createDeltaGate(onText) {
 }
 
 /**
- * @param {function(): Promise<{image: object, signature: number[]}>} capture Takes a picture of the screen.
+ * @param {function({forced: boolean}): Promise<{image: object, signature: number[]}>} capture Takes a picture of the screen.
  * @param {function(object): Promise<{text: string, provider: string}>} answer Asks the AI about it.
  * @param {function(object)} emit Tells the window what is happening.
  */
@@ -135,7 +135,7 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
         return
       }
       try {
-        const print = await capture()
+        const print = await capture({ forced: true })
         if (isStopped) return
         collected.push(print)
         showCollected()
@@ -162,7 +162,7 @@ export function createPartnerSession({ capture, answer, emit, intervalSeconds })
     const isCurrent = () => controller === run && !run.signal.aborted
     try {
       status('looking', 'Olhando a tela…')
-      const { image, signature } = await capture()
+      const { image, signature } = await capture({ forced })
       await collecting
       if (!isCurrent()) return
       const kept = forced ? [...collected] : []

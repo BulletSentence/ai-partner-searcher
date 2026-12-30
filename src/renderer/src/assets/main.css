@@ -1481,6 +1481,10 @@ select option:focus-visible {
   cursor: pointer;
 }
 
+.shortcut-keys:disabled {
+  cursor: default;
+}
+
 .shortcut-keys.is-recording-keys {
   border-color: #22d3ee;
   color: #67e8f9;

@@ -67,7 +67,7 @@ function PartnerContext({ context, states, onChange, onClose }) {
               aria-label={`Remover ${path}`}
               onClick={() => removeProject(path)}
             >
-              ✕
+              ×
             </button>
           </div>
         ))}
